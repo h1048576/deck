@@ -755,6 +755,7 @@ function renderApplicationPage(id) {
     scriptRow.appendChild(scriptLabel)
     const copyButton = el('button', 'button secondary')
     copyButton.type = 'button'
+    copyButton.title = 'Ctrl+Alt+I'
     copyButton.innerHTML = `${icon('copy', 15)}<span>复制脚本</span>`
     copyButton.disabled = disabled || !!errors.fontFamily
     copyButton.addEventListener('click', () => { void copyFontScript(id) })
