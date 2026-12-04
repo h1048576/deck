@@ -29,8 +29,7 @@ func antigravityInjection(s settings.DroidSettings) string {
 		"__DECK_HIDDEN_MODEL_PATTERNS__", string(patterns),
 	).Replace(antigravityInterfaceSource)
 	layout = strings.TrimSuffix(strings.TrimSpace(layout), ";") + " && " +
-		terminalInjection(settings.Antigravity, s) + " && " + antigravityCurrentDirectorySource + " && " +
-		composerUsageInjection(settings.Antigravity)
+		terminalInjection(settings.Antigravity, s) + " && " + antigravityCurrentDirectorySource
 	source := withApplicationStyle(settings.Antigravity, s, layout)
 	// 同一个调试端口会列出内置浏览器和辅助窗口。每次加载都重新确认是本机 Hub 主页面。
 	return `(() => {

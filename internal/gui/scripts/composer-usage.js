@@ -1,14 +1,12 @@
-function installComposerUsage(app, loadUsage) {
+function installComposerUsage(app) {
   const key = '__deckComposerUsage';
   if (window[key]) {
     window[key].schedule();
     return true;
   }
+  if (app !== 'droid') return true;
 
-  const droid = app === 'droid';
-  const selector = droid
-    ? '[data-testid="chat-composer-wrapper"] [data-lesson-anchor="model-selector"]'
-    : '[data-agent-composer-root] [data-testid="model-selector-trigger"]';
+  const selector = '[data-testid="chat-composer-wrapper"] [data-lesson-anchor="model-selector"]';
   const icon = '<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="M3 13a6.6 6.6 0 1 1 10 0M8 9l3.5-4"/><circle cx="8" cy="9" r="1.1"/></svg>';
   const style = document.createElement('style');
   style.textContent = `
@@ -57,8 +55,6 @@ function installComposerUsage(app, loadUsage) {
   const controls = new Map();
   let active = null;
   let report = null;
-  let refreshing = false;
-  let requestedAt = 0;
   let frame = 0;
   const remaining = item => Number.isFinite(item?.used) ? Math.round(Math.max(0, Math.min(100, 100 - item.used))) : null;
   const percent = value => value === null ? '--%' : `${value}%`;
@@ -73,17 +69,12 @@ function installComposerUsage(app, loadUsage) {
 
   const renderButton = ({ button, value }) => {
     const items = report?.items || [];
-    // 按配额 ID 匹配 Gemini 公共配额，避免读到单独计量的 Argon 或第三方模型。
-    const summaryItems = droid ? items : ['gemini-5h', 'gemini-weekly'].map(id => items.find(item => item.bucketId === id));
-    const amounts = summaryItems.map(item => percent(remaining(item)));
+    const amounts = items.map(item => percent(remaining(item)));
     const summary = amounts.join('|') || '--%';
     if (value.textContent !== summary) value.textContent = summary;
-    const description = droid
-      ? items.map((item, i) => `${labels[item.label] || item.label} ${amounts[i]}`).join('，')
-      : `Gemini 5 小时 ${amounts[0]}，每周 ${amounts[1]}`;
+    const description = items.map((item, i) => `${labels[item.label] || item.label} ${amounts[i]}`).join('，');
     const label = description ? `剩余用量：${description}` : '剩余用量';
     if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
-    if (!droid) button.title = description || label;
   };
 
   const position = () => {
@@ -93,8 +84,7 @@ function installComposerUsage(app, loadUsage) {
       panel.hidePopover();
       return;
     }
-    const left = droid ? rect.left : rect.right - panel.offsetWidth;
-    panel.style.left = `${Math.max(8, Math.min(left, innerWidth - panel.offsetWidth - 8))}px`;
+    panel.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - panel.offsetWidth - 8))}px`;
     const above = rect.top - panel.offsetHeight - 8;
     panel.style.top = `${above >= 8 ? above : Math.max(8, Math.min(rect.bottom + 8, innerHeight - panel.offsetHeight - 8))}px`;
   };
@@ -104,7 +94,7 @@ function installComposerUsage(app, loadUsage) {
     details.replaceChildren();
     if (!items.length) {
       details.className = '';
-      details.textContent = refreshing || !report ? '正在查询用量…' : report.error || '暂无用量数据';
+      details.textContent = !report ? '正在查询用量…' : report.error || '暂无用量数据';
       position();
       return;
     }
@@ -149,23 +139,6 @@ function installComposerUsage(app, loadUsage) {
     if (active) renderPanel();
   };
 
-  const refresh = async (opened = false) => {
-    const interval = opened && report?.error ? 5000 : 60000;
-    if (!loadUsage || !controls.size || refreshing || Date.now() - requestedAt < interval) return;
-    requestedAt = Date.now();
-    refreshing = true;
-    if (active) renderPanel();
-    let data;
-    try {
-      data = await loadUsage();
-    } catch {
-      data = { error: '用量查询失败，请稍后重试' };
-    } finally {
-      refreshing = false;
-    }
-    update(data || { items: [] });
-  };
-
   panel.addEventListener('toggle', () => {
     if (active && !panel.matches(':popover-open')) {
       active.button.setAttribute('aria-expanded', 'false');
@@ -173,19 +146,15 @@ function installComposerUsage(app, loadUsage) {
     }
   });
   const scan = () => {
-    const anchors = new Map();
-    for (const model of document.querySelectorAll(selector)) {
-      const anchor = droid ? model : model.closest('[data-agent-composer-root]')?.querySelector(':scope > .shrink-0');
-      if (anchor) anchors.set(model, anchor);
-    }
-    for (const [model, control] of controls) {
-      if (anchors.has(model)) continue;
+    const anchors = new Set(document.querySelectorAll(selector));
+    for (const [anchor, control] of controls) {
+      if (anchors.has(anchor)) continue;
       control.button.remove();
-      controls.delete(model);
+      controls.delete(anchor);
       if (active === control && panel.matches(':popover-open')) panel.hidePopover();
     }
-    for (const [model, anchor] of anchors) {
-      let control = controls.get(model);
+    for (const anchor of anchors) {
+      let control = controls.get(anchor);
       if (!control) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -197,7 +166,7 @@ function installComposerUsage(app, loadUsage) {
         const value = document.createElement('span');
         button.append(value);
         control = { button, value };
-        controls.set(model, control);
+        controls.set(anchor, control);
         renderButton(control);
         button.addEventListener('click', () => {
           if (active === control && panel.matches(':popover-open')) {
@@ -210,13 +179,10 @@ function installComposerUsage(app, loadUsage) {
           if (!panel.matches(':popover-open')) panel.showPopover();
           button.setAttribute('aria-expanded', 'true');
           position();
-          void refresh(true);
         });
       }
-      if (droid && anchor.previousElementSibling !== control.button) anchor.before(control.button);
-      if (!droid && anchor.firstElementChild !== control.button) anchor.prepend(control.button);
+      if (anchor.previousElementSibling !== control.button) anchor.before(control.button);
     }
-    if (document.visibilityState === 'visible') void refresh();
   };
   const schedule = () => {
     if (frame) return;
@@ -229,22 +195,14 @@ function installComposerUsage(app, loadUsage) {
   observer.observe(document.documentElement, { childList:true, subtree:true });
   window.addEventListener('resize', position);
   document.addEventListener('scroll', position, true);
-  if (loadUsage) {
-    document.addEventListener('visibilitychange', schedule);
-    setInterval(() => {
-      if (document.visibilityState === 'visible') void refresh();
-    }, 60000);
-  }
-  if (droid) {
-    window.__deckDroidUsage = {
-      key: '',
-      update(data, version) {
-        this.key = version;
-        update(data);
-        return true;
-      },
-    };
-  }
+  window.__deckDroidUsage = {
+    key: '',
+    update(data, version) {
+      this.key = version;
+      update(data);
+      return true;
+    },
+  };
   window[key] = { schedule };
   scan();
   return true;

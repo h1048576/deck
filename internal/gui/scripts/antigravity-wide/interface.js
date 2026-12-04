@@ -45,6 +45,14 @@
       width: calc(100% - 1px) !important;
     }
     [data-deck-antigravity-hidden-model] { display: none !important; }
+    [data-deck-ag-right-inset] {
+      box-sizing: border-box !important;
+      padding-right: calc(var(--deck-ag-native-pr, 0px) + var(--deck-ag-right-inset, 0px)) !important;
+    }
+    /* 右侧内边距已缩小表格的可用宽度，避免原生表格再次扣除概览面板宽度。 */
+    .md-table-bleed[data-deck-ag-right-inset] {
+      --md-table-bleed-end-reserve: 0px !important;
+    }
   `;
   let style = document.getElementById(id);
   if (!style) {
@@ -53,6 +61,171 @@
     (document.head || document.documentElement).append(style);
   }
   if (style.textContent !== css) style.textContent = css;
+
+  // 右侧概览面板浮在主会话列上方时，为内容区与输入区的居中容器补齐右侧预留宽度，使其在左右面板之间居中。
+  const centerKey = '__deckAntigravityOverviewCenter';
+  window[centerKey]?.dispose();
+  (() => {
+    const root = document.getElementById('root');
+    if (!root) return;
+    const insetAttr = 'data-deck-ag-right-inset';
+    const boxSelector = '[style*="max-width:"][style*="--max-conversation-width"]';
+    const popupSelector = '[role="menu"], [role="listbox"], [role="tooltip"], [role="alert"], [role="status"], [data-radix-popper-content-wrapper], [data-floating-ui-portal], .deck-composer-usage-panel';
+    const applied = new Map();
+    let frame = 0;
+
+    const clearContainer = container => {
+      container.removeAttribute(insetAttr);
+      container.style.removeProperty('--deck-ag-right-inset');
+      container.style.removeProperty('--deck-ag-native-pr');
+      applied.delete(container);
+    };
+
+    const hasSurface = computed => {
+      const bg = computed.backgroundColor;
+      if (bg && bg !== 'transparent' && !/^rgba?\([^,]+,[^,]+,[^,]+,\s*0(?:\.0+)?\s*\)$/.test(bg)) return true;
+      if (Number.parseFloat(computed.borderLeftWidth) > 0 || Number.parseFloat(computed.borderTopWidth) > 0) return true;
+      if (computed.boxShadow && computed.boxShadow !== 'none') return true;
+      if (computed.backdropFilter && computed.backdropFilter !== 'none') return true;
+      return false;
+    };
+
+    const paneOf = container => {
+      for (let node = container; node && node !== root; node = node.parentElement) {
+        if (node.hasAttribute('data-split-sized') || node.parentElement?.matches('[data-testid="sidebar-split"]')) {
+          return node;
+        }
+      }
+      return root;
+    };
+
+    const findRightOverlayLeft = (pane, paneRect, boxSet, ancestors) => {
+      let bestLeft = Infinity;
+      const walk = (node, inOverlay) => {
+        if (!(node instanceof Element) || boxSet.has(node)) return;
+        if (node.id === 'deck-native-style-sampler' || node.hasAttribute('data-deck-probe')) return;
+        if (/^(SCRIPT|STYLE|LINK|SVG|CANVAS|IFRAME)$/.test(node.tagName)) return;
+        if (node.hasAttribute('data-split-sash') || node.matches('[data-testid="sidebar-split"] > :first-child')) return;
+
+        if (ancestors.has(node)) {
+          for (const child of node.children) walk(child, false);
+          return;
+        }
+
+        const computed = getComputedStyle(node);
+        if (computed.display === 'none' || computed.visibility === 'hidden' || Number.parseFloat(computed.opacity) === 0) return;
+        if (node.matches(popupSelector) || node.matches(':popover-open')) return;
+
+        const nextOverlay = inOverlay || computed.position === 'absolute' || computed.position === 'fixed' || computed.position === 'sticky';
+        if (nextOverlay && computed.pointerEvents !== 'none') {
+          const rect = node.getBoundingClientRect();
+          if (rect.width >= 140 && rect.width <= paneRect.width * 0.45 &&
+              rect.height >= 120 &&
+              rect.top >= paneRect.top - 16 && rect.top <= paneRect.top + 180 &&
+              rect.right >= paneRect.right - 36 && rect.right <= paneRect.right + 4 &&
+              rect.left > paneRect.left + paneRect.width * 0.45 &&
+              hasSurface(computed)) {
+            if (rect.left < bestLeft) bestLeft = rect.left;
+            return;
+          }
+        }
+        for (const child of node.children) walk(child, nextOverlay);
+      };
+
+      walk(pane, false);
+      if (bestLeft === Infinity) {
+        for (const host of [root, document.body]) {
+          if (!host) continue;
+          for (const child of host.children) {
+            if (child === pane || child === root || child.contains(pane)) continue;
+            walk(child, false);
+          }
+        }
+      }
+      return bestLeft;
+    };
+
+    const scan = () => {
+      frame = 0;
+      const boxes = [...root.querySelectorAll(boxSelector)].filter(box => !box.parentElement?.closest(boxSelector));
+      const boxSet = new Set(boxes);
+      const paneBoxes = new Map();
+      const activeContainers = new Set();
+
+      for (const box of boxes) {
+        const container = box.parentElement;
+        if (!container || container === root || container.matches('[data-testid="sidebar-split"]')) continue;
+        const pane = paneOf(container);
+        if (!paneBoxes.has(pane)) paneBoxes.set(pane, []);
+        paneBoxes.get(pane).push({ box, container });
+      }
+
+      for (const [pane, entries] of paneBoxes) {
+        const paneRect = pane.getBoundingClientRect();
+        if (paneRect.width <= 0) continue;
+        const ancestors = new Set();
+        for (const { box } of entries) {
+          for (let cur = box.parentElement; cur && cur !== pane.parentElement; cur = cur.parentElement) ancestors.add(cur);
+        }
+        const overlayLeft = findRightOverlayLeft(pane, paneRect, boxSet, ancestors);
+        for (const { container } of entries) {
+          activeContainers.add(container);
+          const cRect = container.getBoundingClientRect();
+          let inset = Number.isFinite(overlayLeft) && cRect.right > overlayLeft + 20
+            ? Math.round(cRect.right - overlayLeft)
+            : 0;
+          if (inset > cRect.width * 0.5) inset = 0;
+          if (inset > 0) {
+            if (!container.hasAttribute(insetAttr)) {
+              const nativePR = Number.parseFloat(getComputedStyle(container).paddingRight) || 0;
+              container.style.setProperty('--deck-ag-native-pr', `${nativePR}px`);
+            }
+            if (applied.get(container) !== inset) {
+              container.style.setProperty('--deck-ag-right-inset', `${inset}px`);
+              container.setAttribute(insetAttr, '');
+              applied.set(container, inset);
+            }
+          } else if (applied.has(container)) {
+            clearContainer(container);
+          }
+        }
+      }
+
+      for (const container of [...applied.keys()]) {
+        if (!container.isConnected || !activeContainers.has(container)) clearContainer(container);
+      }
+    };
+
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(scan);
+    };
+
+    const observer = new MutationObserver(records => {
+      if (records.some(record => record.type !== 'attributes' ||
+          (record.attributeName !== insetAttr && record.attributeName !== 'data-deck-antigravity-hidden-model'))) {
+        schedule();
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-state'] });
+    const bodyObserver = new MutationObserver(schedule);
+    if (document.body) bodyObserver.observe(document.body, { childList: true });
+    const resizeObserver = new ResizeObserver(schedule);
+    resizeObserver.observe(root);
+    window.addEventListener('resize', schedule);
+    window[centerKey] = {
+      dispose() {
+        cancelAnimationFrame(frame);
+        observer.disconnect();
+        bodyObserver.disconnect();
+        resizeObserver.disconnect();
+        window.removeEventListener('resize', schedule);
+        for (const container of [...applied.keys()]) clearContainer(container);
+        for (const el of document.querySelectorAll(`[${insetAttr}]`)) clearContainer(el);
+        delete window[centerKey];
+      },
+    };
+    scan();
+  })();
 
   const key = '__deckAntigravityModelFilter';
   window[key]?.disconnect();
