@@ -125,6 +125,7 @@ func applicationLayoutInjection(id string, s settings.DroidSettings) string {
 		template.CSS += `
 :root, [style*="--chat-content-max-width"] { --chat-content-max-width: $safeWidth !important; }
 .chat-content-lane, [data-chat-composer-form] { width: min(100%, $safeWidth) !important; max-width: $safeWidth !important; }
+[data-chat-canvas]:has(> [data-thread-details-panel="inline"]) { --chat-lane-inset-end: var(--deck-t3-details-inset, 0px) !important; }
 [style*="--sidebar-width:"] { --sidebar-width: ` + cssLength(s.SidebarWidth) + ` !important; }`
 		s.HideChanges = false
 	}
