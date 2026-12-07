@@ -1,7 +1,7 @@
 (() => {
   const app = '__DECK_PROJECT_APP__';
   const key = `__deckCurrentProject_${app}`;
-  if (window[key]?.version === 8) {
+  if (window[key]?.version === 9) {
     window[key].scan();
     return true;
   }
@@ -53,7 +53,7 @@
     for (let fiber = fiberOf(input); fiber; fiber = fiber.return) {
       const props = fiber.memoizedProps;
       if (app === 't3code' || app === 'paseo') {
-        // T3Code 的编辑器是 ProseMirror 节点，从模型按钮向上查找会话目录。
+        // T3Code 的编辑器是 ProseMirror 节点，从输入区控件向上查找会话目录。
         const path = props?.gitCwd || props?.projectCwd || props?.project?.cwd || props?.cwd;
         if (typeof path === 'string' && path) return { name: basename(path), path };
         continue;
@@ -99,7 +99,7 @@
     }
     const owned = new Set(badges.values());
     document.querySelectorAll('.deck-project-label').forEach(element => { if (!owned.has(element)) element.remove(); });
-    const selector = app === 't3code' ? 'form [data-chat-provider-model-picker]' : app === 'paseo' ? '[data-testid="combined-model-selector"]'
+    const selector = app === 't3code' ? 'form button:is([aria-label="添加文件或文件夹"], [aria-label="Add files or folders" i], [aria-label="Attach files" i])' : app === 'paseo' ? '[data-testid="combined-model-selector"]'
       : app === 'dsh' ? '[data-composer-input]' : '[data-testid="v4-composer-input"]';
     document.querySelectorAll(selector).forEach(input => {
       const container = app === 'dsh' ? input.closest('[data-composer-seat]') : input.closest('form');
@@ -127,7 +127,7 @@
         // 控件行按底部对齐，原生按钮高 28px，目录标签需垂直居中才不会偏下。
         if (badge.style.alignSelf !== 'center') badge.style.alignSelf = 'center';
       }
-      const anchor = app === 't3code' ? container?.querySelector('button[aria-label="Attach files"]') : app === 'dsh' ? button.parentElement : app === 'paseo' ? paseoAnchor(button) : button;
+      const anchor = app === 'dsh' ? button.parentElement : app === 'paseo' ? paseoAnchor(button) : button;
       if (!anchor) return;
       if (anchor.nextElementSibling !== badge) anchor.after(badge);
       badge.hidden = !project.name;
@@ -149,7 +149,7 @@
   const timer = setInterval(() => {
     if (document.visibilityState === 'visible') schedule();
   }, 2000);
-  window[key] = { version: 8, scan: schedule, observer, timer };
+  window[key] = { version: 9, scan: schedule, observer, timer };
   scan();
   return true;
 })()
