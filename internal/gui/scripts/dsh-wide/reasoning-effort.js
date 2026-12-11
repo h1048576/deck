@@ -31,17 +31,18 @@
       ?.models?.find(item => item.id === current.model);
     if (!model) return;
 
-    // 首次接入保留手动选择；后续切换仅在模型支持配置等级时应用。
+    // 首次接入保留手动选择。
     const preserveEffort = entry.modelKey === undefined && current.reasoningEffort != null;
     entry.modelKey = modelKey;
-    const targetEffort = defaultEffort;
-    if (preserveEffort || current.reasoningEffort === targetEffort ||
-        !model.reasoning?.efforts?.some(effort => effort.id === targetEffort)) return;
+    const preferredEffort = defaultEffort;
+    const candidates = preferredEffort === 'xhigh' ? ['xhigh', 'high'] : [preferredEffort];
+    const targetEffort = candidates.find(id => model.reasoning?.efforts?.some(effort => effort.id === id));
+    if (preserveEffort || !targetEffort || current.reasoningEffort === targetEffort) return;
 
     // 走原生选择接口，使实际会话参数与界面显示同步。
     Promise.resolve().then(() => {
       const latest = directory.getSnapshot();
-      if (latest.pending != null || latest.current !== current || entry.props.locked || defaultEffort !== targetEffort) return;
+      if (latest.pending != null || latest.current !== current || entry.props.locked || defaultEffort !== preferredEffort) return;
       return select({ ...current, reasoningEffort: targetEffort });
     }).then(result => {
       if (result?.ok === false) console.warn('[Deck] 默认推理等级设置失败', result.error);
