@@ -20,7 +20,7 @@ import (
 // original uses a Symbol; JSON never sees this key because writes strip it).
 const ReservedMapKey = "\x00id"
 
-const DefaultModelBaseURL = "http://127.0.0.1:20128"
+const DefaultModelBaseURL = "http://127.0.0.1:3425"
 
 // CustomModel is one model row shown in the UI.
 type CustomModel struct {

@@ -15,7 +15,7 @@ const yamlSample = `# top comment
     # providers comment
     providers:
       custom-gate:
-        baseURL: http://127.0.0.1:20128
+        baseURL: http://127.0.0.1:3425
         models:
           # first model comment
           - id: gpt-x

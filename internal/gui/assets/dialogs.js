@@ -2,7 +2,7 @@
 import { el, html, icon, SettingRow, SelectControl, EditableSelectControl, closeDropdowns } from './controls.js'
 import { api, messageOf } from './api.js'
 
-export const DEFAULT_MODEL_BASE_URL = 'http://127.0.0.1:20128'
+export const DEFAULT_MODEL_BASE_URL = 'http://127.0.0.1:3425'
 const API_OPTIONS = [DEFAULT_MODEL_BASE_URL, `${DEFAULT_MODEL_BASE_URL}/v1`].map(value => ({ value, label: value }))
 
 // 通用模态：焦点圈闭、Escape/Tab 处理、关闭后归还焦点。

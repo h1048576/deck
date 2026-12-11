@@ -38,6 +38,10 @@ func (m *ModelsManager) Save(change ModelChange) error {
 		case change.CopyFrom != nil:
 			old, err = m.entry(file.entries, *change.CopyFrom)
 		default:
+			if source.harness == "droid" && change.APIKey == nil {
+				key := "magpie"
+				change.APIKey = &key
+			}
 			if source.harness == "pi" || source.harness == "opencode" {
 				// pi/opencode 以最后一条模型为模板。
 				if len(file.entries) > 0 {

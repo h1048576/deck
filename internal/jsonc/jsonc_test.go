@@ -179,13 +179,13 @@ func TestCreateNestedKey(t *testing.T) {
   }
 }`)
 	f := doc.DetectFormat()
-	text, err := doc.Set([]any{"providers", "proxy", "baseUrl"}, "http://127.0.0.1:20128", f)
+	text, err := doc.Set([]any{"providers", "proxy", "baseUrl"}, "http://127.0.0.1:3425", f)
 	if err != nil {
 		t.Fatal(err)
 	}
 	value := reparsed(t, text).(*Obj)
 	proxy := value.vals["providers"].(*Obj).vals["proxy"].(*Obj)
-	if got, _ := proxy.Get("baseUrl"); got != "http://127.0.0.1:20128" {
+	if got, _ := proxy.Get("baseUrl"); got != "http://127.0.0.1:3425" {
 		t.Fatalf("baseUrl = %v\n%s", got, text)
 	}
 	if _, ok := proxy.Get("models"); !ok {

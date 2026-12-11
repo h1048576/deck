@@ -617,7 +617,10 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
       if (target) return api('models/detail', target)
       const detail = { fields: { model: '', name: '', description: '' } }
       if (source.harness !== 'claude') detail.fields.baseUrl = source.baseUrl ?? DEFAULT_MODEL_BASE_URL
-      if (source.harness === 'droid') detail.fields.provider = 'generic-chat-completion-api'
+      if (source.harness === 'droid') {
+        detail.fields.provider = 'generic-chat-completion-api'
+        detail.apiKey = 'magpie'
+      }
       if (source.harness === 'dsh') detail.fields.reasoningEfforts = { xhigh: 'high' }
       return detail
     }, (detail, returnFocus) => {

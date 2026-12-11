@@ -145,7 +145,7 @@ const droidSettings = `{
     {
       "model": "droid-old",
       "id": "custom:droid-old",
-      "baseUrl": "http://127.0.0.1:20128",
+      "baseUrl": "http://127.0.0.1:3425",
       "provider": "generic-chat-completion-api",
       "displayName": "Old Droid"
     }
@@ -183,7 +183,7 @@ const dshYamlDoc = `# patch header
     providers:
       # custom gate
       custom-gate:
-        baseURL: http://127.0.0.1:20128
+        baseURL: http://127.0.0.1:3425
         models:
           # first
           - id: gpt-x
@@ -248,7 +248,7 @@ func TestModelsOpencodeObjectForm(t *testing.T) {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
     "proxy": {
-      "options": { "baseURL": "http://127.0.0.1:20128" },
+      "options": { "baseURL": "http://127.0.0.1:3425" },
       "models": {
         "legacy": { "name": "Legacy" }
       }
@@ -290,7 +290,7 @@ func TestModelsPiArrayForm(t *testing.T) {
 	writeFile(t, filepath.Join(home, ".pi", "agent", "models.json"), `{
   "providers": {
     "proxy": {
-      "baseUrl": "http://127.0.0.1:20128",
+      "baseUrl": "http://127.0.0.1:3425",
       "models": [
         { "id": "pi-one", "name": "One" }
       ]
