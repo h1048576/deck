@@ -227,6 +227,45 @@
     scan();
   })();
 
+  const effortKey = '__deckAntigravityDefaultEffort';
+  window[effortKey]?.abort();
+  const effortEvents = new AbortController();
+  window[effortKey] = effortEvents;
+  const withHighDefaults = config => {
+    if (!config?.groupedModels || !config.clientModelConfigs?.length) return;
+    const enabled = new Set(config.clientModelConfigs.filter(model => !model.disabled).map(model => model.modelId));
+    let groups;
+    for (const [id, group] of Object.entries(config.groupedModels)) {
+      if (group.defaultThinkingSuffix === 'high' || !enabled.has(id + '-high') ||
+          !group.supportedThinkingLevels?.some(level => level.thinkingSuffix === 'high')) continue;
+      groups ??= { ...config.groupedModels };
+      groups[id] = { ...group, defaultThinkingSuffix: 'high' };
+    }
+    if (groups) return { ...config, groupedModels: groups };
+  };
+  const applyDefaultEffort = event => {
+    if (event.type === 'keydown' && !['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    const trigger = event.target.closest?.('[data-testid="model-selector-trigger"]');
+    if (!trigger) return;
+    const fiberKey = Object.keys(trigger).find(key => key.startsWith('__reactFiber$'));
+    for (let fiber = trigger[fiberKey]; fiber; fiber = fiber.return) {
+      const store = fiber.memoizedProps?.value?.store;
+      const state = store?.getState?.();
+      if (!state?.userStatus) continue;
+      const data = withHighDefaults(state.userStatus.cascadeModelConfigData);
+      if (data) store.dispatch({ type: 'userStatus/setUserStatus',
+        payload: { ...state.userStatus, cascadeModelConfigData: data } });
+      for (const [locationId, config] of Object.entries(state.locationModelConfigs?.byLocation || {})) {
+        const data = withHighDefaults(config);
+        if (data) store.dispatch({ type: 'locationModelConfigs/setLocationModelConfigs', payload: { locationId, data } });
+      }
+      break;
+    }
+  };
+  for (const type of ['pointerdown', 'keydown', 'click']) {
+    document.addEventListener(type, applyDefaultEffort, { capture: true, signal: effortEvents.signal });
+  }
+
   const key = '__deckAntigravityModelFilter';
   window[key]?.disconnect();
   const marker = 'data-deck-antigravity-hidden-model';
