@@ -32,7 +32,7 @@ type installation struct {
 var cdpPortPattern = regexp.MustCompile(`CDP 端口 (\d+)`)
 var failPattern = regexp.MustCompile(`失败：`)
 var quitErrorPattern = regexp.MustCompile(`(?m)(?:^|\r?\n)WIDE_QUIT_ERROR:([^\r\n]+)`)
-var antigravityPagePattern = regexp.MustCompile(`^https://127\.0\.0\.1:[0-9]+/`)
+var antigravityPagePattern = regexp.MustCompile(`^https?://127\.0\.0\.1:[0-9]+/`)
 
 // 检测脚本会加载 Appx/CIM 模块，同时启动过多 PowerShell 会造成明显的 CPU 峰值。
 var detectSlots = make(chan struct{}, 3)

@@ -88,7 +88,7 @@
   const scan = () => {
     const visible = new Set();
     for (const composer of document.querySelectorAll(composerSelector)) {
-      const attach = composer.querySelector('button[aria-label="Add context"]');
+      const attach = composer.querySelector('button[aria-label="Add context" i]');
       const model = composer.querySelector('[data-testid="model-selector-trigger"]');
       if (!attach || !model || !(attach.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
       // 将标签插在包含「+」的控件后面，兼容按钮外层有包装节点的布局。

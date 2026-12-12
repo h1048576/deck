@@ -1,7 +1,7 @@
 (async () => {
   const failure = error => ({ items: [], error });
   const root = document.getElementById('root');
-  if (window.top !== window || !/^https:\/\/127\.0\.0\.1:\d+$/.test(location.origin) ||
+  if (window.top !== window || !/^https?:\/\/127\.0\.0\.1:\d+$/.test(location.origin) ||
       window.__APP_CONFIG__?.productName !== 'antigravity' ||
       typeof window.nativeStorage?.updateItems !== 'function' || !window.electronNative || !root) return null;
 

@@ -33,7 +33,7 @@ func antigravityInjection(s settings.DroidSettings) string {
 	source := withApplicationStyle(settings.Antigravity, s, layout)
 	// 同一个调试端口会列出内置浏览器和辅助窗口。每次加载都重新确认是本机 Hub 主页面。
 	return `(() => {
-  if (window.top !== window || !/^https:\/\/127\.0\.0\.1:\d+$/.test(location.origin)) return false;
+  if (window.top !== window || !/^https?:\/\/127\.0\.0\.1:\d+$/.test(location.origin)) return false;
   const apply = () => {
     if (window.__APP_CONFIG__?.productName !== 'antigravity' ||
         typeof window.nativeStorage?.updateItems !== 'function' ||
