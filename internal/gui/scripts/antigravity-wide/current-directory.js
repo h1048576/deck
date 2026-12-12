@@ -131,7 +131,20 @@
       scan();
     });
   };
-  const observer = new MutationObserver(schedule);
+  // React 上下文仍由下方定时器兜底，聊天流式更新不需要逐帧遍历项目列表。
+  const touchesProject = node => node.nodeType === 1 && (node.matches(composerSelector) || node.querySelector(composerSelector));
+  const observer = new MutationObserver(records => {
+    if (frame) return;
+    for (const record of records) {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (target?.closest(composerSelector) ||
+          Array.prototype.some.call(record.addedNodes, touchesProject) ||
+          Array.prototype.some.call(record.removedNodes, touchesProject)) {
+        schedule();
+        return;
+      }
+    }
+  });
   observer.observe(document.getElementById('root'), { childList: true, subtree: true });
   // 如果目录只在 React 上下文里改变，周期读取可更新同一个输入区上的标签。
   setInterval(() => {

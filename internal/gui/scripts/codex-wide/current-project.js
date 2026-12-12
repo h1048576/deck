@@ -83,10 +83,10 @@
         badges.delete(button);
       }
     }
-    const projects = projectRows();
+    let projects;
     document.querySelectorAll('[data-composer-navigation-target="permissions"]').forEach(button => {
       if (!button.closest('[data-composer-footer-responsive]')) return;
-      const project = resolve(button, projects);
+      const project = resolve(button, projects ??= projectRows());
       let badge = badges.get(button);
       if (!badge) {
         badge = document.createElement('span');
@@ -96,7 +96,7 @@
       let anchor = button;
       while (anchor.parentElement?.classList.contains('contents')) anchor = anchor.parentElement;
       if (anchor.nextElementSibling !== badge) anchor.after(badge);
-      badge.hidden = !project.name;
+      if (badge.hidden !== !project.name) badge.hidden = !project.name;
       if (!project.name) return;
       if (badge.dataset.icon !== project.icon) {
         badge.innerHTML = project.icon;
@@ -119,7 +119,21 @@
     scheduled = true;
     requestAnimationFrame(scan);
   };
-  const observer = new MutationObserver(schedule);
+  // React 上下文仍由下方定时器兜底，聊天流式更新不需要逐帧遍历项目列表。
+  const scope = '[data-app-action-sidebar-project-row], [data-composer-footer-responsive]';
+  const touchesProject = node => node.nodeType === 1 && (node.matches(scope) || node.querySelector(scope));
+  const observer = new MutationObserver(records => {
+    if (scheduled) return;
+    for (const record of records) {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (record.type === 'attributes' || target?.closest(scope) ||
+          Array.prototype.some.call(record.addedNodes, touchesProject) ||
+          Array.prototype.some.call(record.removedNodes, touchesProject)) {
+        schedule();
+        return;
+      }
+    }
+  });
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,

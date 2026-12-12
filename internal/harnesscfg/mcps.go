@@ -1,10 +1,12 @@
 package harnesscfg
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -75,10 +77,11 @@ type McpDocument struct {
 
 // McpsManager edits MCP servers in Claude and Codex configs.
 type McpsManager struct {
-	home     string
-	backups  string
-	paths    map[string]string
-	mutating bool
+	home      string
+	backups   string
+	paths     map[string]string
+	mutating  bool
+	summaries summaryCache[[]McpServer]
 }
 
 func NewMcpsManager(home, backups string, paths map[string]string) *McpsManager {
@@ -112,36 +115,42 @@ type mcpFile struct {
 	bom      bool
 }
 
-func (s *McpsManager) read(id string) (mcpFile, error) {
-	path := s.path(id)
+func readMcpData(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
 	if err != nil {
-		if os.IsNotExist(err) {
-			text := "{}\n"
-			if id != "claude" {
-				text = ""
-			}
-			return mcpFile{path: path, text: text}, nil
-		}
-		return mcpFile{}, err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return mcpFile{}, fmt.Errorf("MCP 配置须为普通文件，暂不支持符号链接")
+		return nil, fmt.Errorf("MCP 配置须为普通文件，暂不支持符号链接")
 	}
 	if info.Size() > 16*1024*1024 {
-		return mcpFile{}, fmt.Errorf("MCP 配置超过 16 MB，无法读取")
+		return nil, fmt.Errorf("MCP 配置超过 16 MB，无法读取")
 	}
-	data, err := os.ReadFile(path)
+	return os.ReadFile(path)
+}
+
+func mcpContent(id string, data []byte) []byte {
+	if data == nil && id == "claude" {
+		return []byte("{}\n")
+	}
+	return bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
+}
+
+func (s *McpsManager) read(id string) (mcpFile, error) {
+	path := s.path(id)
+	data, err := readMcpData(path)
 	if err != nil {
 		return mcpFile{}, err
 	}
-	original := string(data)
-	bom := len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF
-	text := original
-	if bom {
-		text = string(data[3:])
+	content := mcpContent(id, data)
+	if data == nil {
+		return mcpFile{path: path, text: string(content)}, nil
 	}
-	return mcpFile{path: path, original: &original, text: text, bom: bom}, nil
+	original := string(data)
+	return mcpFile{path: path, original: &original, text: original[len(data)-len(content):], bom: len(data) != len(content)}, nil
 }
 
 func (s *McpsManager) parse(id string, text string) (*jsonc.Obj, *jsonc.Obj, error) {
@@ -246,13 +255,19 @@ func (s *McpsManager) Source(id any) (McpSource, error) {
 	if !ok || (harness != "claude" && harness != "codex") {
 		return McpSource{}, fmt.Errorf("MCP Harness 无效")
 	}
-	file, err := s.read(harness)
+	path := s.path(harness)
+	data, err := readMcpData(path)
 	if err != nil {
-		return McpSource{Harness: harness, Path: s.path(harness), Servers: []McpServer{}, Editable: false, Error: err.Error()}, nil
+		return McpSource{Harness: harness, Path: path, Servers: []McpServer{}, Editable: false, Error: err.Error()}, nil
 	}
-	_, servers, err := s.parse(harness, file.text)
+	content := mcpContent(harness, data)
+	key := newSummaryKey(path, content)
+	if list, ok := s.summaries.get(harness, key); ok {
+		return McpSource{Harness: harness, Path: path, Servers: slices.Clone(list), Editable: true}, nil
+	}
+	_, servers, err := s.parse(harness, string(content))
 	if err != nil {
-		return McpSource{Harness: harness, Path: file.path, Servers: []McpServer{}, Editable: false, Error: err.Error()}, nil
+		return McpSource{Harness: harness, Path: path, Servers: []McpServer{}, Editable: false, Error: err.Error()}, nil
 	}
 	list := []McpServer{}
 	for _, pair := range visibleServers(harness, servers) {
@@ -273,7 +288,8 @@ func (s *McpsManager) Source(id any) (McpSource, error) {
 		}
 		list = append(list, McpServer{Name: name, Transport: mcpTransport(harness, entry), Description: description, Revision: entryRevision(entry)})
 	}
-	return McpSource{Harness: harness, Path: file.path, Servers: list, Editable: true}, nil
+	s.summaries.put(harness, key, slices.Clone(list))
+	return McpSource{Harness: harness, Path: path, Servers: list, Editable: true}, nil
 }
 
 // Inventory lists both harnesses.

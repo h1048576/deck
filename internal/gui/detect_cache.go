@@ -49,9 +49,9 @@ func (s *installationStore) load() {
 
 func (s *installationStore) lookup(key string) *installation {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.load()
 	entry, ok := s.entries[key]
+	s.mu.Unlock()
 	if !ok {
 		return nil
 	}

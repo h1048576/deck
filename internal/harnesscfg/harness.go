@@ -134,12 +134,15 @@ func (h *HarnessManager) skills(id string) ([]harnessSkill, error) {
 			}
 			path := filepath.Join(directory, entry.Name())
 			relativeID := toSlashPath(root.SkillsPath, path)
-			info, statErr := os.Stat(path)
-			if statErr != nil || !info.IsDir() {
-				if isLink && statErr != nil {
+			if isLink {
+				info, statErr := os.Stat(path)
+				if statErr != nil {
 					skills = append(skills, harnessSkill{ID: relativeID, Name: entry.Name(), Path: path, Linked: true, Available: false})
+					continue
 				}
-				continue
+				if !info.IsDir() {
+					continue
+				}
 			}
 			manifest, manifestErr := os.Stat(filepath.Join(path, "SKILL.md"))
 			if manifestErr == nil && !manifest.IsDir() {
@@ -240,7 +243,6 @@ func (h *HarnessManager) Inventory(includeSkills bool) harnessInventoryResult {
 
 // SkillsInventory lists skills for every harness folder.
 func (h *HarnessManager) SkillsInventory() []harnessFolderInfo {
-	var mu sync.Mutex
 	var wg sync.WaitGroup
 	out := make([]harnessFolderInfo, len(harnesses))
 	for i, item := range harnesses {
@@ -264,9 +266,7 @@ func (h *HarnessManager) SkillsInventory() []harnessFolderInfo {
 			} else {
 				entry.Skills = skills
 			}
-			mu.Lock()
 			out[index] = entry
-			mu.Unlock()
 		}(i, item)
 	}
 	wg.Wait()

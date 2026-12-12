@@ -85,30 +85,6 @@ func loadDroidUsage() droidUsage {
 	}}
 }
 
-// watchDroidUsage 每分钟查询一次用量并持续推送到页面；连接释放或重连后自动结束。
 func watchDroidUsage(conn *pageConnection) {
-	generation := conn.currentGeneration()
-	go func() {
-		var expression string
-		var fetchedAt time.Time
-		ticker := time.NewTicker(3 * time.Second)
-		defer ticker.Stop()
-		for {
-			if conn.currentGeneration() != generation {
-				return
-			}
-			if fetchedAt.IsZero() || time.Since(fetchedAt) >= time.Minute {
-				payload, _ := json.Marshal(loadDroidUsage())
-				fetchedAt = time.Now()
-				version := jsString(string(payload))
-				expression = fmt.Sprintf(`(() => { const usage = window.__deckDroidUsage; return !usage || usage.key === %s || usage.update(%s, %s); })()`, version, payload, version)
-				if conn.currentGeneration() != generation {
-					return
-				}
-			}
-			// 页面刷新后脚本状态会重置，周期推送保证用量尽快恢复显示。
-			conn.evaluateAll(expression)
-			<-ticker.C
-		}
-	}()
+	watchUsage(conn, "__deckDroidUsage", loadDroidUsage)
 }

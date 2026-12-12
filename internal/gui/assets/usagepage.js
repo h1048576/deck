@@ -79,10 +79,16 @@ export function createUsagePage() {
     }
   }
 
+  let frame = 0
+  function scheduleRender() {
+    if (frame) return
+    frame = requestAnimationFrame(() => { frame = 0; render() })
+  }
+
   async function load(source) {
     if (source.loading) return
     source.loading = true
-    render()
+    scheduleRender()
     try {
       const data = await api(`usage/${source.id}`)
       source.data = data
@@ -91,7 +97,7 @@ export function createUsagePage() {
       source.error = messageOf(error)
     } finally {
       source.loading = false
-      render()
+      scheduleRender()
     }
   }
 
@@ -118,7 +124,12 @@ export function createUsagePage() {
     refreshTimer = setTimeout(refreshStale, Math.max(0, next.getTime() - now.getTime()))
   }
 
+  function pause() {
+    clearTimeout(refreshTimer)
+  }
+
   function refreshStale() {
+    if (!node.isConnected || document.hidden) return pause()
     const now = new Date()
     if (canAutoRefresh(now) && (!lastFullRefreshAt || now.getTime() - lastFullRefreshAt >= refreshInterval)) {
       refreshAll()
@@ -128,5 +139,6 @@ export function createUsagePage() {
   }
 
   render()
-  return { node, actions, refreshStale }
+  document.addEventListener('visibilitychange', refreshStale)
+  return { node, actions, refreshStale, pause }
 }

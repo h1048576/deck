@@ -124,8 +124,8 @@ func writeSettingsFile(root string, text []byte) error {
 }
 
 func decodePreferences(data map[string]any) (Preferences, error) {
-	defaults := DefaultApplications()
 	prefs := DefaultPreferences()
+	defaults := prefs.Applications
 	appsSection, _ := data["applications"].(map[string]any)
 	legacyPorts := map[FeatureId]int{Droid: 9335, Zcode: 9332, Workbuddy: 9333, Dsh: 9337, Paseo: 9336}
 	fontDefaultsValue, _ := data["fontDefaultsVersion"].(float64)
@@ -137,10 +137,7 @@ func decodePreferences(data map[string]any) (Preferences, error) {
 			savedRaw, present = data["droid"]
 		}
 		saved, _ := savedRaw.(map[string]any)
-		merged := map[string]any{}
-		for key, val := range structToMap(defaults[id]) {
-			merged[key] = val
-		}
+		merged := structToMap(defaults[id])
 		for key, val := range saved {
 			merged[key] = val
 		}
@@ -438,33 +435,31 @@ func (s *Store) flushBatch() {
 	s.cond.Broadcast()
 }
 
-func marshalPreferences(prefs Preferences) ([]byte, error) {
+// marshalPreferencesWithSource 保留文件中当前版本不认识的字段。
+// 先合并紧凑 JSON，最终输出时只缩进一次。
+func marshalPreferencesWithSource(prefs Preferences, source []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
+	if len(source) == 0 {
+		encoder.SetIndent("", "  ")
+	}
 	if err := encoder.Encode(prefs); err != nil {
 		return nil, err
 	}
-	return buf.Bytes(), nil
-}
-
-// marshalPreferencesWithSource 保留文件中当前版本不认识的字段。
-// 文件专属配置直接使用原始 JSON，解析或规范化不能静默删改用户的配置。
-func marshalPreferencesWithSource(prefs Preferences, source []byte) ([]byte, error) {
-	current, err := marshalPreferences(prefs)
-	if err != nil || len(source) == 0 {
-		return current, err
+	if len(source) == 0 {
+		return buf.Bytes(), nil
 	}
-	merged, err := mergeSettingsObjects(current, source, nil)
+	merged, err := mergeSettingsObjects(buf.Bytes(), source, nil)
 	if err != nil {
 		return nil, err
 	}
-	var buf bytes.Buffer
-	if err := json.Indent(&buf, merged, "", "  "); err != nil {
+	var output bytes.Buffer
+	output.Grow(max(len(source), len(merged)) + 1)
+	if err := json.Indent(&output, merged, "", "  "); err != nil {
 		return nil, err
 	}
-	return append(buf.Bytes(), '\n'), nil
+	return append(output.Bytes(), '\n'), nil
 }
 
 func mergeSettingsObjects(current, source json.RawMessage, path []string) (json.RawMessage, error) {
@@ -488,7 +483,11 @@ func mergeSettingsObjects(current, source json.RawMessage, path []string) (json.
 			values[key] = raw
 			continue
 		}
-		merged, err := mergeSettingsObjects(value, raw, append(slices.Clone(path), key))
+		// RawMessage 已由 json.Unmarshal 去掉外围空白，仅对象需要递归合并。
+		if len(value) == 0 || value[0] != '{' || len(raw) == 0 || raw[0] != '{' {
+			continue
+		}
+		merged, err := mergeSettingsObjects(value, raw, append(path, key))
 		if err != nil {
 			return nil, err
 		}

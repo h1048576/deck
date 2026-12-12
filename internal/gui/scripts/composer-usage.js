@@ -191,7 +191,14 @@ function installComposerUsage(app) {
       scan();
     });
   };
-  const observer = new MutationObserver(schedule);
+  const wrapper = '[data-testid="chat-composer-wrapper"]';
+  const touchesComposer = node => node.nodeType === 1 &&
+    (node.matches(wrapper) || node.querySelector(wrapper));
+  const observer = new MutationObserver(records => {
+    if (!frame && records.some(record => record.target.closest?.(wrapper) ||
+        Array.prototype.some.call(record.addedNodes, touchesComposer) ||
+        Array.prototype.some.call(record.removedNodes, touchesComposer))) schedule();
+  });
   observer.observe(document.documentElement, { childList:true, subtree:true });
   window.addEventListener('resize', position);
   document.addEventListener('scroll', position, true);

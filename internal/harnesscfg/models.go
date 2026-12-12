@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -239,9 +240,10 @@ func displayName(harness string, item *jsonc.Obj) string {
 
 // ModelsManager edits custom models across all harness configuration files.
 type ModelsManager struct {
-	home     string
-	backups  string
-	mutating bool
+	home      string
+	backups   string
+	mutating  bool
+	summaries summaryCache[[]ModelSource]
 }
 
 func NewModelsManager(home, backups string) *ModelsManager {
@@ -291,7 +293,7 @@ func (m *ModelsManager) read(path string, allowMissing bool) (fileState, error) 
 	bom := len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF
 	text := original
 	if bom {
-		text = string(data[3:])
+		text = original[3:]
 	}
 	return fileState{original: &original, text: text, bom: bom}, nil
 }
@@ -308,7 +310,7 @@ func parseJSONC(text string) (*jsonc.Obj, error) {
 	return obj, nil
 }
 
-func (m *ModelsManager) sources() ([]sourceConfig, error) {
+func (m *ModelsManager) sourceFiles() ([]sourceConfig, error) {
 	claude, err := m.jsonSource("claude")
 	if err != nil {
 		return nil, err
@@ -321,20 +323,38 @@ func (m *ModelsManager) sources() ([]sourceConfig, error) {
 		{id: "pi", harness: "pi", path: filepath.Join(m.home, ".pi", "agent", "models.json"), label: "proxy", provider: "proxy"},
 		{id: "opencode", harness: "opencode", path: filepath.Join(m.home, ".config", "opencode", "opencode.json"), label: "proxy", provider: "proxy"},
 	}
-	path := m.dshPath("desktop")
-	out := []sourceConfig{claude, droid}
-	if parsed, err := m.parseDshFile(path, false); err == nil {
-		names := parsed.dsh.providerNames()
-		if len(names) == 0 {
-			out = append(out, sourceConfig{id: "dsh", harness: "dsh", path: path, label: "dsh"})
-		}
-		for _, name := range names {
-			out = append(out, sourceConfig{id: "dsh:" + name, harness: "dsh", path: path, label: name, provider: name})
-		}
-	} else {
-		out = append(out, sourceConfig{id: "dsh", harness: "dsh", path: path, label: "dsh"})
+	dsh := sourceConfig{id: "dsh", harness: "dsh", path: m.dshPath("desktop"), label: "dsh"}
+	return append([]sourceConfig{claude, droid, dsh}, extra...), nil
+}
+
+func dshSources(base sourceConfig, doc *dshDoc) []sourceConfig {
+	names := doc.providerNames()
+	if len(names) == 0 {
+		return []sourceConfig{base}
 	}
-	return append(out, extra...), nil
+	var out []sourceConfig
+	for _, name := range names {
+		out = append(out, sourceConfig{id: "dsh:" + name, harness: "dsh", path: base.path, label: name, provider: name})
+	}
+	return out
+}
+
+func (m *ModelsManager) sources() ([]sourceConfig, error) {
+	files, err := m.sourceFiles()
+	if err != nil {
+		return nil, err
+	}
+	var out []sourceConfig
+	for _, src := range files {
+		if src.harness == "dsh" {
+			if parsed, err := m.parseDshFile(src.path, false); err == nil {
+				out = append(out, dshSources(src, parsed.dsh)...)
+				continue
+			}
+		}
+		out = append(out, src)
+	}
+	return out, nil
 }
 
 func (m *ModelsManager) source(id any) (sourceConfig, error) {
@@ -342,7 +362,11 @@ func (m *ModelsManager) source(id any) (sourceConfig, error) {
 	if !ok {
 		return sourceConfig{}, fmt.Errorf("模型配置标识无效")
 	}
-	found, err := m.sources()
+	list := m.sourceFiles
+	if text == "dsh" || strings.HasPrefix(text, "dsh:") {
+		list = m.sources
+	}
+	found, err := list()
 	if err != nil {
 		return sourceConfig{}, err
 	}
@@ -379,50 +403,54 @@ func (m *ModelsManager) load(source sourceConfig) (*parsedFile, error) {
 	return m.parseFile(source, file)
 }
 
+func parseDshProvider(source sourceConfig, file fileState, parsed *dshDoc) (*parsedFile, error) {
+	if source.provider == "" {
+		return nil, fmt.Errorf("尚未配置模型提供商")
+	}
+	providerNode, err := parsed.provider(source.provider)
+	if err != nil {
+		return nil, err
+	}
+	decoded, err := yamlToValue(providerNode)
+	if err != nil {
+		return nil, fmt.Errorf("models 格式无效，须为模型对象列表")
+	}
+	providerMap, ok := decoded.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("尚未配置模型提供商")
+	}
+	if _, has := providerMap["modelOverrides"]; has {
+		return nil, fmt.Errorf("此提供商使用 modelOverrides，请先改为 models 后再管理自定义模型")
+	}
+	entries := []*jsonc.Obj{}
+	if rawModels, has := providerMap["models"]; has {
+		list, ok := rawModels.([]any)
+		if !ok {
+			return nil, fmt.Errorf("models 格式无效，须为模型对象列表")
+		}
+		for _, item := range list {
+			obj, ok := item.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("models 格式无效，须为模型对象列表")
+			}
+			entries = append(entries, objFromMap(obj))
+		}
+	}
+	baseURL := DefaultModelBaseURL
+	if text, ok := providerMap["baseURL"].(string); ok && text != "" {
+		baseURL = text
+	}
+	location := []any{parsed.PluginIndex(), "config", "providers", source.provider, "models"}
+	return &parsedFile{file: file, entries: entries, location: location, dsh: parsed, baseURL: baseURL}, nil
+}
+
 func (m *ModelsManager) parseFile(source sourceConfig, file fileState) (*parsedFile, error) {
 	if source.harness == "dsh" {
 		parsed, err := parseDsh(file.text)
 		if err != nil {
 			return nil, err
 		}
-		if source.provider == "" {
-			return nil, fmt.Errorf("尚未配置模型提供商")
-		}
-		providerNode, err := parsed.provider(source.provider)
-		if err != nil {
-			return nil, err
-		}
-		decoded, err := yamlToValue(providerNode)
-		if err != nil {
-			return nil, fmt.Errorf("models 格式无效，须为模型对象列表")
-		}
-		providerMap, ok := decoded.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("尚未配置模型提供商")
-		}
-		if _, has := providerMap["modelOverrides"]; has {
-			return nil, fmt.Errorf("此提供商使用 modelOverrides，请先改为 models 后再管理自定义模型")
-		}
-		entries := []*jsonc.Obj{}
-		if rawModels, has := providerMap["models"]; has {
-			list, ok := rawModels.([]any)
-			if !ok {
-				return nil, fmt.Errorf("models 格式无效，须为模型对象列表")
-			}
-			for _, item := range list {
-				obj, ok := item.(map[string]any)
-				if !ok {
-					return nil, fmt.Errorf("models 格式无效，须为模型对象列表")
-				}
-				entries = append(entries, objFromMap(obj))
-			}
-		}
-		baseURL := DefaultModelBaseURL
-		if text, ok := providerMap["baseURL"].(string); ok && text != "" {
-			baseURL = text
-		}
-		location := []any{parsed.PluginIndex(), "config", "providers", source.provider, "models"}
-		return &parsedFile{file: file, entries: entries, location: location, dsh: parsed, baseURL: baseURL}, nil
+		return parseDshProvider(source, file, parsed)
 	}
 	root, err := parseJSONC(file.text)
 	if err != nil {
@@ -577,13 +605,13 @@ func normalizeValue(value any) any {
 
 // Inventory lists every source with its models.
 func (m *ModelsManager) Inventory() ModelsInventory {
-	sources, err := m.sources()
+	sources, err := m.sourceFiles()
 	if err != nil {
 		return ModelsInventory{Sources: []ModelSource{}}
 	}
 	out := make([]ModelSource, 0, len(sources))
 	for _, source := range sources {
-		out = append(out, m.sourceSummary(source))
+		out = append(out, m.fileSummaries(source)...)
 	}
 	return ModelsInventory{Sources: out}
 }
@@ -592,12 +620,59 @@ func missingFile(err error) bool {
 	return os.IsNotExist(err) || strings.Contains(err.Error(), "cannot find the file") || strings.Contains(err.Error(), "The system cannot find")
 }
 
-func (m *ModelsManager) sourceSummary(source sourceConfig) ModelSource {
-	parsed, err := m.load(source)
-	if err == nil && source.harness == "dsh" {
-		// 校验 web profile 也能解析。
-		_, err = m.parseDshFile(m.dshPath("web"), false)
+func cloneSummaries(rows []ModelSource) []ModelSource {
+	out := slices.Clone(rows)
+	for i := range out {
+		out[i].Models = slices.Clone(out[i].Models)
 	}
+	return out
+}
+
+func (m *ModelsManager) fileSummaries(src sourceConfig) []ModelSource {
+	file, err := m.read(src.path, src.harness == "claude" || src.harness == "droid")
+	if err != nil {
+		return []ModelSource{sourceSummary(src, nil, err)}
+	}
+	key := newSummaryKey(src.path, []byte(file.text))
+	var web fileState
+	var webErr error
+	if src.harness == "dsh" {
+		web, webErr = m.read(m.dshPath("web"), false)
+		if webErr == nil {
+			key.web = sha256.Sum256([]byte(web.text))
+		}
+	}
+	if cached, ok := m.summaries.get(src.id, key); ok && webErr == nil {
+		return cloneSummaries(cached)
+	}
+	var rows []ModelSource
+	if src.harness == "dsh" {
+		doc, err := parseDsh(file.text)
+		if err != nil {
+			return []ModelSource{sourceSummary(src, nil, err)}
+		}
+		if webErr == nil {
+			_, webErr = parseDsh(web.text)
+		}
+		for _, provider := range dshSources(src, doc) {
+			parsed, err := parseDshProvider(provider, file, doc)
+			if err == nil {
+				err = webErr
+			}
+			rows = append(rows, sourceSummary(provider, parsed, err))
+		}
+	} else {
+		parsed, err := m.parseFile(src, file)
+		rows = []ModelSource{sourceSummary(src, parsed, err)}
+	}
+	if webErr != nil {
+		return rows
+	}
+	m.summaries.put(src.id, key, rows)
+	return cloneSummaries(rows)
+}
+
+func sourceSummary(source sourceConfig, parsed *parsedFile, err error) ModelSource {
 	if err != nil {
 		message := err.Error()
 		if missingFile(err) {

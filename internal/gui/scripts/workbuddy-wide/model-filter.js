@@ -1,7 +1,7 @@
 (() => {
   const key = '__deckWorkbuddyModelFilter';
   const configuredPatterns = __DECK_HIDDEN_MODEL_PATTERNS__;
-  if (window[key]?.version === 2) {
+  if (window[key]?.version === 3) {
     window[key].configure(configuredPatterns);
     return true;
   }
@@ -51,18 +51,35 @@
     for (const item of document.querySelectorAll(`[${marker}]`)) mark(item, hidden.has(item));
     for (const item of hidden) mark(item, true);
   };
-  const schedule = () => {
-    if (scheduled) return;
+  const scope = '[data-track-id="agent_model_select"], .cr-model-selector__item, .wb-popover-compact';
+  const touchesMenu = node => node.nodeType === 1 &&
+    (node.matches(scope) || node.hasAttribute(marker) || node.querySelector(scope));
+  const schedule = records => {
+    if (scheduled || !records.some(record => {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      return target?.closest(scope) || target?.hasAttribute(marker) ||
+        Array.prototype.some.call(record.addedNodes, touchesMenu);
+    })) return;
     scheduled = true;
     queueMicrotask(scan);
   };
+  let observer;
   const configure = values => {
+    observer.disconnect();
     patterns = [];
     for (const value of Array.isArray(values) ? values : []) {
       if (typeof value !== 'string' || !value.trim()) continue;
       try { patterns.push(new RegExp(value, 'i')); }
       catch (error) { console.warn('[Deck] 已忽略无效的模型隐藏正则表达式：', value, error); }
     }
+    if (!patterns.length) {
+      document.querySelectorAll(`[${marker}]`).forEach(item => item.removeAttribute(marker));
+      return;
+    }
+    observer.observe(document.documentElement, {
+      childList: true, subtree: true, characterData: true,
+      attributes: true, attributeFilter: ['data-track-id', 'data-track-props'],
+    });
     scan();
   };
   const install = () => {
@@ -70,12 +87,9 @@
     style.id = 'deck-workbuddy-model-filter';
     style.textContent = `[${marker}] { display: none !important; }`;
     (document.head || document.documentElement).appendChild(style);
-    const observer = new MutationObserver(schedule);
-    observer.observe(document.documentElement, {
-      childList: true, subtree: true, characterData: true,
-      attributes: true, attributeFilter: ['data-track-id', 'data-track-props'],
-    });
-    window[key] = { version: 2, configure, observer };
+    observer = new MutationObserver(schedule);
+
+    window[key] = { version: 3, configure, observer };
     configure(configuredPatterns);
   };
   if (document.documentElement) install();

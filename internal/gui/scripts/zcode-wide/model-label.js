@@ -24,7 +24,14 @@
     scheduled = true;
     requestAnimationFrame(scan);
   };
-  const observer = new MutationObserver(schedule);
+  const scope = '[data-testid="chat-model-select-trigger"], [data-chat-provider-model-picker-label]';
+  const containsLabel = node => node.nodeType === 1 && (node.matches(scope) || node.querySelector(scope));
+  const observer = new MutationObserver(records => {
+    if (!scheduled && records.some(record => {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      return target?.closest(scope) || Array.prototype.some.call(record.addedNodes, containsLabel);
+    })) schedule();
+  });
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,

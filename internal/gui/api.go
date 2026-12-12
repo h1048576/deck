@@ -61,6 +61,7 @@ type host struct {
 	windows  Windows
 	notices  []JobResult
 	noticeMu sync.Mutex
+	notify   func()
 	// terminalMu 让终端字体按顺序写入，不占用应用操作的忙碌状态。
 	terminalMu sync.Mutex
 }
@@ -113,6 +114,9 @@ func (h *host) pushNotice(result JobResult) {
 	h.noticeMu.Lock()
 	h.notices = append(h.notices, result)
 	h.noticeMu.Unlock()
+	if h.notify != nil {
+		h.notify()
+	}
 }
 
 func writeJSON(rw http.ResponseWriter, status int, value any) {
@@ -924,11 +928,11 @@ func (h *host) buildRouter() *http.ServeMux {
 	mux.HandleFunc("GET /api/notices", func(rw http.ResponseWriter, r *http.Request) {
 		since, _ := strconv.Atoi(r.URL.Query().Get("since"))
 		h.noticeMu.Lock()
-		defer h.noticeMu.Unlock()
-		if since > len(h.notices) {
-			since = len(h.notices)
-		}
-		writeJSON(rw, http.StatusOK, map[string]any{"notices": h.notices[since:], "cursor": len(h.notices)})
+		cursor := len(h.notices)
+		since = max(0, min(since, cursor))
+		notices := h.notices[since:cursor:cursor]
+		h.noticeMu.Unlock()
+		writeJSON(rw, http.StatusOK, map[string]any{"notices": notices, "cursor": cursor})
 	})
 	return mux
 }

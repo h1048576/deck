@@ -1,10 +1,11 @@
 (() => {
   const key = '__deckDroidModelFilter';
   const configuredPatterns = __DECK_HIDDEN_MODEL_PATTERNS__;
-  if (window[key]) {
+  if (window[key]?.version === 3) {
     window[key].configure(configuredPatterns);
     return true;
   }
+  window[key]?.observer?.disconnect();
   const wrapper = '[data-testid="model-dropdown-wrapper"]';
   const marker = 'data-deck-droid-hidden-model';
   let patterns = [];
@@ -20,7 +21,8 @@
     scheduled = false;
     for (const container of document.querySelectorAll(wrapper)) {
       for (const item of container.querySelectorAll('[data-testid="model-picker-option"]')) {
-        const hidden = patterns.some(pattern => identity(item).some(value => pattern.test(value)));
+        const values = identity(item);
+        const hidden = patterns.some(pattern => values.some(value => pattern.test(value)));
         if (hidden && !item.hasAttribute(marker)) item.setAttribute(marker, '');
         else if (!hidden && item.hasAttribute(marker)) item.removeAttribute(marker);
       }
@@ -35,22 +37,29 @@
     scheduled = true;
     queueMicrotask(scan);
   };
+  let observer;
   const configure = values => {
+    observer.disconnect();
     patterns = [];
     for (const value of Array.isArray(values) ? values : []) {
       if (typeof value !== 'string' || !value.trim()) continue;
       try { patterns.push(new RegExp(value, 'i')); }
       catch (error) { console.warn('[Deck] 已忽略无效的模型隐藏正则表达式：', value, error); }
     }
+    if (!patterns.length) {
+      document.querySelectorAll(`[${marker}]`).forEach(item => item.removeAttribute(marker));
+      return;
+    }
+    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
     scan();
   };
-  const style = document.createElement('style');
+  const style = document.getElementById('deck-droid-model-filter') || document.createElement('style');
   style.id = 'deck-droid-model-filter';
   style.textContent = `[${marker}] { display: none !important; }`;
   (document.head || document.documentElement).appendChild(style);
-  const observer = new MutationObserver(schedule);
-  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  window[key] = { configure, observer };
+  observer = new MutationObserver(schedule);
+
+  window[key] = { version: 3, configure, observer };
   configure(configuredPatterns);
   return true;
 })()

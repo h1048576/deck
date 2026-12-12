@@ -1,10 +1,11 @@
 (() => {
   const key = '__deckCodexModelFilter';
   const configuredPatterns = __DECK_HIDDEN_MODEL_PATTERNS__;
-  if (window[key]) {
+  if (window[key]?.version === 3) {
     window[key].configure(configuredPatterns);
     return true;
   }
+  window[key]?.observer?.disconnect();
 
   const marker = 'data-deck-codex-hidden-model';
   let patterns = [];
@@ -31,7 +32,8 @@
     const hidden = new Set();
     // 限定模型选择视图，避免影响推理等级、权限等其他单选菜单。
     for (const item of document.querySelectorAll('[data-model-picker-view] [role="menuitemradio"]')) {
-      if (patterns.length && patterns.some(pattern => identity(item).some(value => pattern.test(value)))) hidden.add(item);
+      const values = identity(item);
+      if (patterns.some(pattern => values.some(value => pattern.test(value)))) hidden.add(item);
     }
     for (const item of document.querySelectorAll(`[${marker}]`)) {
       if (!hidden.has(item)) item.removeAttribute(marker);
@@ -40,31 +42,46 @@
       if (!item.hasAttribute(marker)) item.setAttribute(marker, '');
     }
   };
+  let observer;
   const configure = values => {
+    observer.disconnect();
     patterns = [];
     for (const value of Array.isArray(values) ? values : []) {
       if (typeof value !== 'string' || !value.trim()) continue;
       try { patterns.push(new RegExp(value, 'i')); }
       catch (error) { console.warn('[Deck] 已忽略无效的模型隐藏正则表达式：', value, error); }
     }
-    scan();
-  };
-  const schedule = () => {
-    if (scheduled) return;
-    scheduled = true;
-    queueMicrotask(scan);
-  };
-  const install = () => {
-    const style = document.createElement('style');
-    style.id = 'deck-codex-model-filter';
-    style.textContent = `[${marker}] { display: none !important; }`;
-    (document.head || document.documentElement).appendChild(style);
-    const observer = new MutationObserver(schedule);
+    if (!patterns.length) {
+      document.querySelectorAll(`[${marker}]`).forEach(item => item.removeAttribute(marker));
+      return;
+    }
     observer.observe(document.documentElement, {
       childList: true, subtree: true, characterData: true,
       attributes: true, attributeFilter: ['role', 'data-model-picker-view'],
     });
-    window[key] = { configure, observer };
+    scan();
+  };
+  const scope = '[data-model-picker-view]';
+  const touchesMenu = node => node.nodeType === 1 &&
+    (node.matches(scope) || node.hasAttribute(marker) || node.querySelector(scope));
+  const schedule = records => {
+    if (scheduled || !records.some(record => {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      return target?.closest(scope) || target?.hasAttribute(marker) ||
+        record.attributeName === 'data-model-picker-view' ||
+        Array.prototype.some.call(record.addedNodes, touchesMenu);
+    })) return;
+    scheduled = true;
+    queueMicrotask(scan);
+  };
+  const install = () => {
+    const style = document.getElementById('deck-codex-model-filter') || document.createElement('style');
+    style.id = 'deck-codex-model-filter';
+    style.textContent = `[${marker}] { display: none !important; }`;
+    (document.head || document.documentElement).appendChild(style);
+    observer = new MutationObserver(schedule);
+
+    window[key] = { version: 3, configure, observer };
     configure(configuredPatterns);
   };
   if (document.documentElement) install();

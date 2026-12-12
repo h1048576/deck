@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -214,11 +215,11 @@ type pageConnection struct {
 	styleID     string
 	acceptsPage func(url string) bool
 
-	mu          sync.Mutex
-	sessions    map[string]*cdpConn
-	watchGen    int
-	watchStop   chan struct{}
-	stoppedOnce sync.Once
+	mu        sync.Mutex
+	sessions  map[string]*cdpConn
+	watchGen  int
+	watchStop chan struct{}
+	usage     chan pageUsage
 }
 
 func newPageConnection(name string, styleID string, acceptsPage func(string) bool) *pageConnection {
@@ -233,19 +234,29 @@ func newPageConnection(name string, styleID string, acceptsPage func(string) boo
 	}
 }
 
-func (p *pageConnection) dispose() {
+func (p *pageConnection) dispose() { p.reset(nil) }
+
+// 在锁内切换代次，在锁外关闭连接。旧监控退出时不能清理新会话。
+func (p *pageConnection) reset(expected *int) (int, bool) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	if expected != nil && *expected != p.watchGen {
+		p.mu.Unlock()
+		return 0, false
+	}
 	p.watchGen++
+	gen := p.watchGen
 	if p.watchStop != nil {
-		p.stoppedOnce.Do(func() {})
 		close(p.watchStop)
 		p.watchStop = nil
 	}
-	for url, session := range p.sessions {
+	sessions := p.sessions
+	p.sessions = make(map[string]*cdpConn)
+	p.usage = nil
+	p.mu.Unlock()
+	for _, session := range sessions {
 		session.close()
-		delete(p.sessions, url)
 	}
+	return gen, true
 }
 
 var cdpHTTPClient = &http.Client{Timeout: 1500 * time.Millisecond}
@@ -263,7 +274,7 @@ func readTargets(port int, acceptsPage func(string) bool) ([]cdpTarget, error) {
 	if err := json.NewDecoder(response.Body).Decode(&data); err != nil {
 		return nil, fmt.Errorf("应用调试响应格式无效")
 	}
-	targets := make([]cdpTarget, 0, len(data))
+	targets := data[:0]
 	for _, target := range data {
 		if target.Type != "page" || target.WebSocketDebuggerURL == "" || target.URL == "" {
 			continue
@@ -284,8 +295,9 @@ func (p *pageConnection) attachTarget(target cdpTarget, source string, log LogFu
 	if err != nil {
 		return err
 	}
+	attached := false
 	defer func() {
-		if session.isConnected() && p.sessionLive(target.WebSocketDebuggerURL) != target.WebSocketDebuggerURL {
+		if !attached {
 			session.close()
 		}
 	}()
@@ -324,12 +336,13 @@ func (p *pageConnection) attachTarget(target cdpTarget, source string, log LogFu
 			}
 		}()
 	})
-	if generation != p.currentGeneration() {
-		session.close()
-		return nil
-	}
 	p.mu.Lock()
+	if generation != p.watchGen {
+		p.mu.Unlock()
+		return fmt.Errorf("调试连接已结束")
+	}
 	p.sessions[target.WebSocketDebuggerURL] = session
+	attached = true
 	p.mu.Unlock()
 	// 此会话持续保留，以确保页面刷新时注入规则仍然有效。
 	if !isWindowsRuntime() {
@@ -350,26 +363,42 @@ func (p *pageConnection) attachTarget(target cdpTarget, source string, log LogFu
 	return nil
 }
 
-// evaluateAll 在当前所有已连接页面中执行表达式，忽略单个页面的失败。
-func (p *pageConnection) evaluateAll(expression string) {
-	p.mu.Lock()
-	sessions := make([]*cdpConn, 0, len(p.sessions))
-	for _, session := range p.sessions {
-		sessions = append(sessions, session)
-	}
-	p.mu.Unlock()
-	for _, session := range sessions {
-		_, _, _ = session.evaluate(expression)
-	}
+type pageUsage struct {
+	probe  string
+	update string
 }
 
-func (p *pageConnection) sessionLive(url string) string {
+// 用量每分钟获取一次。将版本校验合入已有的页面巡检，刷新或新开窗口后自动补发。
+func watchUsage[T any](p *pageConnection, global string, load func() T) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.sessions[url] != nil {
-		return url
+	stop, updates := p.watchStop, p.usage
+	p.mu.Unlock()
+	if stop == nil {
+		return
 	}
-	return ""
+	go func() {
+		for {
+			payload, err := json.Marshal(load())
+			if err != nil {
+				return
+			}
+			version := fmt.Sprintf("%x", sha256.Sum256(payload))
+			usage := pageUsage{
+				probe:  fmt.Sprintf("!document.getElementById(%q) ? 'style' : (window.%s?.key === %q ? 'ok' : 'usage')", p.styleID, global, version),
+				update: fmt.Sprintf("window.%s?.update(%s,%q)", global, payload, version),
+			}
+			select {
+			case <-stop:
+				return
+			case updates <- usage:
+			}
+			select {
+			case <-stop:
+				return
+			case <-time.After(time.Minute):
+			}
+		}
+	}()
 }
 
 func (p *pageConnection) currentGeneration() int {
@@ -412,10 +441,7 @@ func rawExceptionDetail(raw json.RawMessage) string {
 
 // connect attaches to every debug page and keeps the injection alive.
 func (p *pageConnection) connect(port int, source string, log LogFunc) error {
-	p.dispose()
-	p.mu.Lock()
-	generation := p.watchGen
-	p.mu.Unlock()
+	generation, _ := p.reset(nil)
 	targets, err := readTargets(port, p.acceptsPage)
 	if err != nil {
 		return err
@@ -441,16 +467,22 @@ func (p *pageConnection) connect(port int, source string, log LogFunc) error {
 		}
 		return fmt.Errorf("%s 应用设置失败：%s", p.name, detail)
 	}
-	go p.watch(port, source, log, generation)
+	stop := make(chan struct{})
+	p.mu.Lock()
+	if generation != p.watchGen {
+		p.mu.Unlock()
+		return fmt.Errorf("调试连接已结束")
+	}
+	updates := make(chan pageUsage)
+	p.usage = updates
+	p.watchStop = stop
+	p.mu.Unlock()
+	go p.watch(port, source, log, generation, stop, updates)
 	return nil
 }
 
-func (p *pageConnection) watch(port int, source string, log LogFunc, generation int) {
-	stop := make(chan struct{})
-	p.mu.Lock()
-	p.watchStop = stop
-	p.mu.Unlock()
-	checking := false
+func (p *pageConnection) watch(port int, source string, log LogFunc, generation int, stop <-chan struct{}, updates <-chan pageUsage) {
+	usage := pageUsage{probe: fmt.Sprintf("document.getElementById(%q) ? 'ok' : 'style'", p.styleID)}
 	unavailable := 0
 	reported := map[string]bool{}
 	failingSince := map[string]time.Time{}
@@ -460,57 +492,93 @@ func (p *pageConnection) watch(port int, source string, log LogFunc, generation 
 		select {
 		case <-stop:
 			return
+		case next := <-updates:
+			if next.probe == usage.probe {
+				continue
+			}
+			usage = next
+			p.mu.Lock()
+			if generation != p.watchGen {
+				p.mu.Unlock()
+				return
+			}
+			sessions := make([]*cdpConn, 0, len(p.sessions))
+			for _, session := range p.sessions {
+				sessions = append(sessions, session)
+			}
+			p.mu.Unlock()
+			for _, session := range sessions {
+				_, _, _ = session.evaluate(usage.update)
+			}
+			continue
 		case <-ticker.C:
 		}
-		if checking || generation != p.currentGeneration() {
-			continue
+		if generation != p.currentGeneration() {
+			return
 		}
-		checking = true
 		targets, err := readTargets(port, p.acceptsPage)
 		if err != nil {
-			checking = false
 			unavailable++
-			if unavailable >= 5 && generation == p.currentGeneration() {
-				p.dispose()
+			if unavailable >= 5 {
+				if _, ok := p.reset(&generation); !ok {
+					return
+				}
 				log("应用调试连接已结束。下次启动时请再次应用设置。", "info")
 				return
 			}
 			continue
-		}
-		if generation != p.currentGeneration() {
-			return
 		}
 		unavailable = 0
 		urls := map[string]bool{}
 		for _, target := range targets {
 			urls[target.WebSocketDebuggerURL] = true
 		}
-		p.mu.Lock()
 		for url := range failingSince {
 			if !urls[url] {
 				delete(failingSince, url)
 				delete(reported, url)
 			}
 		}
+		var stale []*cdpConn
+		p.mu.Lock()
+		if generation != p.watchGen {
+			p.mu.Unlock()
+			return
+		}
 		for url, session := range p.sessions {
 			if !urls[url] || !session.isConnected() {
-				session.close()
+				stale = append(stale, session)
 				delete(p.sessions, url)
 			}
 		}
-		sessions := map[string]*cdpConn{}
-		for url, session := range p.sessions {
-			sessions[url] = session
-		}
 		p.mu.Unlock()
+		for _, session := range stale {
+			session.close()
+		}
 		for _, target := range targets {
-			if existing, ok := sessions[target.WebSocketDebuggerURL]; ok {
-				// 页面加载事件之外，再检查一次守护状态，兼容应用内部替换页面。
-				result, _, err := existing.evaluate(fmt.Sprintf(`!!document.getElementById(%q)`, p.styleID))
-				if err == nil && !rawIsTrue(result) {
-					if _, _, err := existing.evaluate(source); err != nil {
-						// 页面导航结束后会在下一轮重试。
-					}
+			p.mu.Lock()
+			if generation != p.watchGen {
+				p.mu.Unlock()
+				return
+			}
+			existing := p.sessions[target.WebSocketDebuggerURL]
+			p.mu.Unlock()
+			if existing != nil {
+				result, exception, err := existing.evaluate(usage.probe)
+				if err != nil || exception != nil {
+					continue
+				}
+				var status struct {
+					Value string `json:"value"`
+				}
+				if json.Unmarshal(result, &status) != nil {
+					continue
+				}
+				if status.Value == "style" {
+					_, _, _ = existing.evaluate(source)
+				}
+				if (status.Value == "style" || status.Value == "usage") && usage.update != "" {
+					_, _, _ = existing.evaluate(usage.update)
 				}
 				continue
 			}
@@ -533,7 +601,6 @@ func (p *pageConnection) watch(port int, source string, log LogFunc, generation 
 			delete(reported, target.WebSocketDebuggerURL)
 			delete(failingSince, target.WebSocketDebuggerURL)
 		}
-		checking = false
 	}
 }
 

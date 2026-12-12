@@ -1,6 +1,6 @@
 (() => {
   const key = '__deckRemainingUsage';
-  if (window[key]?.version === 3) {
+  if (window[key]?.version === 5) {
     window[key].scan();
     return;
   }
@@ -12,6 +12,7 @@
     document.querySelectorAll('.deck-usage-trigger,#deck-remaining-usage-panel').forEach(element => element.remove());
   }
   const icon = '<svg aria-hidden="true" class="shrink-0 opacity-75 group-focus:opacity-100 group-hover:opacity-100" height="16" viewBox="0 0 16 16" width="16" xmlns="http://www.w3.org/2000/svg"><path d="M8.00122 1.47461C8.75515 1.47463 9.48307 1.59081 10.1672 1.80664C10.4438 1.89388 10.5972 2.18931 10.51 2.46582C10.4228 2.74215 10.1282 2.89554 9.85181 2.80859C9.26859 2.62459 8.64681 2.52541 8.00122 2.52539C4.60867 2.52539 1.85864 5.27542 1.85864 8.66797C1.8587 10.2884 2.48561 11.7614 3.51099 12.8594C3.70857 13.0713 3.69728 13.4037 3.4856 13.6016C3.27377 13.7994 2.94134 13.7878 2.74341 13.5762C1.54365 12.2914 0.807916 10.5649 0.807861 8.66797C0.807861 4.69552 4.02877 1.47461 8.00122 1.47461Z" fill="currentColor"></path> <path d="M14.2219 6.20605C14.499 6.12104 14.7931 6.27662 14.8782 6.55371C15.0836 7.22275 15.1936 7.93312 15.1936 8.66797C15.1936 10.5648 14.4588 12.2914 13.259 13.5762C13.0611 13.7879 12.7287 13.7994 12.5168 13.6016C12.3051 13.4037 12.2938 13.0713 12.4915 12.8594C13.5168 11.7614 14.1437 10.2884 14.1438 8.66797C14.1438 8.03884 14.0493 7.43252 13.8743 6.8623C13.7892 6.58519 13.9449 6.29124 14.2219 6.20605Z" fill="currentColor"></path> <path fill-rule="evenodd" clip-rule="evenodd" d="M11.8665 4.08203C12.0714 3.87724 12.4046 3.87721 12.6096 4.08203C12.8143 4.28693 12.8141 4.61924 12.6096 4.82422L9.77368 7.65918C9.94335 7.95688 10.0413 8.30086 10.0413 8.66797C10.0411 9.79469 9.12794 10.7079 8.00122 10.708C6.8744 10.708 5.96032 9.79476 5.96021 8.66797C5.96021 7.54108 6.87433 6.62695 8.00122 6.62695C8.37948 6.62699 8.73272 6.73163 9.03638 6.91113L11.8665 4.08203ZM8.00122 7.67773C7.45423 7.67773 7.01099 8.12098 7.01099 8.66797C7.0111 9.21486 7.4543 9.6582 8.00122 9.6582C8.54804 9.65809 8.99134 9.21479 8.99146 8.66797C8.99146 8.12105 8.54811 7.67785 8.00122 7.67773Z" fill="currentColor"></path></svg>';
+  const selector = '[data-composer-navigation-target="reasoning"]';
   const controls = new Map();
   let scheduled = false;
   let disposed = false;
@@ -20,6 +21,8 @@
   style.textContent = `
     .deck-usage-trigger { display:inline-flex; align-items:center; gap:4px; flex-shrink:0; white-space:nowrap; font-variant-numeric:tabular-nums; }
     .deck-usage-trigger svg { width:16px; height:16px; flex-shrink:0; }
+    /* 模型靠右对齐，让工具栏左侧的弹性空白吸收余宽。 */
+    [data-composer-footer-responsive]:has(.deck-usage-trigger) .flex-row-reverse:has(> * > * > [data-composer-navigation-target="reasoning"]) { flex-grow:0; }
     .deck-usage-panel { position:fixed; inset:auto; margin:0; box-sizing:border-box; width:248px; max-width:calc(100vw - 16px); padding:12px; border:1px solid var(--border, #444); border-radius:12px; background:var(--color-token-bg-primary, #181818); color:var(--color-token-text-primary, #eee); box-shadow:0 8px 28px #0004; }
     .deck-usage-heading { display:flex; align-items:center; gap:7px; margin-bottom:10px; }
     .deck-usage-heading svg { width:16px; height:16px; }
@@ -132,14 +135,14 @@
     scheduled = false;
     if (disposed) return;
     for (const [model, control] of controls) {
-      if (!model.isConnected) {
+      if (!model.isConnected || !model.matches(selector) || !control.button.isConnected) {
         control.unsubscribe?.();
         control.button.remove();
         controls.delete(model);
         if (active === control) panel.hidePopover();
       }
     }
-    document.querySelectorAll('[data-composer-navigation-target="reasoning"]').forEach(model => {
+    document.querySelectorAll(selector).forEach(model => {
       let control = controls.get(model);
       if (!control) {
         const footer = model.closest('[data-composer-footer-responsive]');
@@ -192,8 +195,22 @@
       requestAnimationFrame(scan);
     }
   };
-  const observer = new MutationObserver(schedule);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
+  const touchesModel = node => node.nodeType === 1 &&
+    (node.matches(selector) || node.querySelector(selector));
+  const observer = new MutationObserver(records => {
+    if (scheduled) return;
+    for (const record of records) {
+      if (record.type === 'attributes' || record.target.closest?.('[data-composer-footer-responsive]') ||
+          Array.prototype.some.call(record.addedNodes, touchesModel) ||
+          Array.prototype.some.call(record.removedNodes, touchesModel)) {
+        schedule();
+        return;
+      }
+    }
+  });
+  observer.observe(document.documentElement, {
+    childList: true, subtree: true, attributes: true, attributeFilter: ['data-composer-navigation-target'],
+  });
   window.addEventListener('resize', position);
   document.addEventListener('scroll', position, true);
   const timer = setInterval(() => {
@@ -207,7 +224,7 @@
       }
     }
   }, 60000);
-  window[key] = { version: 3, scan: schedule, observer, timer, dispose() {
+  window[key] = { version: 5, scan: schedule, observer, timer, dispose() {
     disposed = true;
     observer.disconnect();
     clearInterval(timer);

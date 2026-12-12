@@ -1,7 +1,7 @@
 (() => {
   const app = '__DECK_PROJECT_APP__';
   const key = `__deckCurrentProject_${app}`;
-  if (window[key]?.version === 9) {
+  if (window[key]?.version === 10) {
     window[key].scan();
     return true;
   }
@@ -130,13 +130,14 @@
       const anchor = app === 'dsh' ? button.parentElement : app === 'paseo' ? paseoAnchor(button) : button;
       if (!anchor) return;
       if (anchor.nextElementSibling !== badge) anchor.after(badge);
-      badge.hidden = !project.name;
+      if (badge.hidden !== !project.name) badge.hidden = !project.name;
       if (!project.name) return;
       const label = badge.querySelector('span');
       if (label.textContent !== project.name) label.textContent = project.name;
       const title = `${project.name}\n${project.path}`;
       if (badge.title !== title) badge.title = title;
-      badge.setAttribute('aria-label', `当前项目：${project.name}`);
+      const ariaLabel = `当前项目：${project.name}`;
+      if (badge.getAttribute('aria-label') !== ariaLabel) badge.setAttribute('aria-label', ariaLabel);
     });
   };
   const schedule = () => {
@@ -144,12 +145,26 @@
     scheduled = true;
     requestAnimationFrame(scan);
   };
-  const observer = new MutationObserver(schedule);
+  // React 上下文仍由下方定时器兜底，聊天流式更新不需要逐帧遍历项目列表。
+  const scope = 'form, [data-composer-seat], [data-testid="combined-model-selector"], [data-testid="message-input-attach-button"], [data-testid="v4-composer-input"]';
+  const touchesProject = node => node.nodeType === 1 && (node.matches(scope) || node.querySelector(scope));
+  const observer = new MutationObserver(records => {
+    if (scheduled) return;
+    for (const record of records) {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (target?.closest(scope) ||
+          Array.prototype.some.call(record.addedNodes, touchesProject) ||
+          Array.prototype.some.call(record.removedNodes, touchesProject)) {
+        schedule();
+        return;
+      }
+    }
+  });
   observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   const timer = setInterval(() => {
     if (document.visibilityState === 'visible') schedule();
   }, 2000);
-  window[key] = { version: 9, scan: schedule, observer, timer };
+  window[key] = { version: 10, scan: schedule, observer, timer };
   scan();
   return true;
 })()

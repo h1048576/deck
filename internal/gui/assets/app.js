@@ -572,10 +572,10 @@ function detectionFresh(result) {
   return age < (result.installation ? 60000 : 15000)
 }
 
-function requestDetection(id, force = true, pathOverride) {
+function requestDetection(id, force = true) {
   if (!state.desktop) return Promise.resolve()
-  const settings = { ...state.applications[id], ...(pathOverride !== undefined ? { executablePath: pathOverride } : {}) }
-  const key = JSON.stringify([id, settings.executablePath])
+  const settings = state.applications[id]
+  const key = detectionKey(id)
   const existing = state.detectionRequests.get(key)
   if (existing) return existing
   if (!force && detectionFresh(state.detectionCache.get(key))) return Promise.resolve()
@@ -835,7 +835,10 @@ function renderApplicationPage(id) {
       const value = pathInput.value
       update('executablePath', value)
       clearTimeout(debounce)
-      debounce = setTimeout(() => { if (!settingsErrors(state.applications[id]).executablePath) void requestDetection(id, false, value) }, 400)
+      debounce = setTimeout(() => {
+        if (state.active === id && state.applications[id].executablePath === value &&
+            !settingsErrors(state.applications[id]).executablePath) void requestDetection(id, false)
+      }, 400)
     })
     advancedWrap.appendChild(SettingRow('安装路径', 'executablePath', errors.executablePath, pathInput))
     if (!capability.fontScript) {
@@ -880,8 +883,11 @@ function renderApplicationPage(id) {
   page.appendChild(actions)
 
   // 页面展示缓存，过期数据在进入页面时后台校验。
-  if (!detectionFresh(detection) && !errors.executablePath) {
-    setTimeout(() => { void requestDetection(id, false) }, settings.executablePath ? 400 : 0)
+  if (state.desktop && !detection?.checking && !detectionFresh(detection) && !errors.executablePath) {
+    const key = detectionKey(id)
+    setTimeout(() => {
+      if (state.active === id && detectionKey(id) === key) void requestDetection(id, false)
+    }, settings.executablePath ? 400 : 0)
   }
   return page
 }
@@ -1363,7 +1369,7 @@ async function run(id, action) {
       saveErrorsRef.current = next
       state.saveErrors = next
     }
-    if (action !== 'exit') void requestDetection(id, true)
+    if (action !== 'exit') void requestDetection(id, !result.success)
   } catch (error) {
     state.notice = { text: messageOf(error), error: true }
   } finally {
@@ -1377,7 +1383,7 @@ async function runAll(action, ids) {
   const order = state.menuOrder.filter(id => !ids || ids.includes(id))
   if (!order.length) return
   state.batchRunning = true
-  batchProgressText = ''
+  const stopProgress = watchBatchProgress()
   state.busy = { id: 'all', action, scope: ids ? 'selected' : 'all' }
   state.notice = null
   state.batchError = ''
@@ -1392,6 +1398,7 @@ async function runAll(action, ids) {
     state.batchProgress = null
     state.batchError = messageOf(error)
   } finally {
+    stopProgress()
     state.batchRunning = false
     state.busy = null
     renderShell(); renderToast()
@@ -1399,6 +1406,7 @@ async function runAll(action, ids) {
 }
 
 function setActive(id) {
+  if (id !== 'usage') usagePage?.pause()
   state.active = id
   state.advanced = false
   renderShell()
@@ -1516,7 +1524,10 @@ async function bootstrap() {
     const data = await api('bootstrap')
     state.desktop = data.desktop
     // 桌面标记来自后端；在读取完成后加载原生标题栏、拖动与缩放运行时。
-    if (state.desktop) await import('/wails/runtime.js')
+    if (state.desktop) {
+      const { Events } = await import('/wails/runtime.js')
+      Events.On('deck:notice', refreshNotices)
+    }
     state.platform = data.platform
     state.version = data.version
     state.applications = { ...DEFAULT_APPLICATIONS, ...data.preferences.applications }
@@ -1540,12 +1551,7 @@ async function bootstrap() {
   applyAppearance()
   if (harnessPage && state.harnessSettings) harnessPage.setInitialCollapse(state.harnessSettings)
   renderShell()
-  // 首屏绘制后预检各应用安装。
-  setTimeout(() => {
-    state.menuOrder.filter(id => id !== state.active).forEach(id => {
-      if (!settingsErrors(state.applications[id]).executablePath) void requestDetection(id, false)
-    })
-  }, 800)
+  if (state.desktop) void refreshNotices()
 }
 
 // 键盘快捷键。
@@ -1598,35 +1604,55 @@ function refreshWindowState() {
 }
 window.addEventListener('resize', refreshWindowState)
 
-// 通知轮询（后台连接错误等）。
+// 先订阅再按游标补读启动期间的通知。请求期间到达的多个事件合并为一次补读。
 let noticeCursor = 0
-setInterval(async () => {
-  // 通知按游标累积在后端，窗口隐藏时暂停轮询不会丢失。
+let readingNotices = false
+let noticePending = false
+let noticeRetry
+async function refreshNotices() {
   if (!state.desktop || document.hidden) return
+  noticePending = true
+  if (readingNotices) return
+  readingNotices = true
+  clearTimeout(noticeRetry)
   try {
-    const data = await api(`notices?since=${noticeCursor}`)
-    noticeCursor = data.cursor
-    data.notices.forEach(notice => {
-      state.notice = { text: notice.message, error: !notice.success }
-      renderToast()
-    })
-  } catch { /* 忽略 */ }
-}, 1000)
+    while (noticePending && !document.hidden) {
+      noticePending = false
+      const data = await api(`notices?since=${noticeCursor}`)
+      noticeCursor = data.cursor
+      for (const notice of data.notices || []) {
+        state.notice = { text: notice.message, error: !notice.success }
+        renderToast()
+      }
+    }
+  } catch {
+    noticeRetry = setTimeout(refreshNotices, 3000)
+  } finally {
+    readingNotices = false
+  }
+}
+document.addEventListener('visibilitychange', refreshNotices)
 
-// 批量进度轮询；进度未变化时不重绘。
-let batchProgressText = ''
-setInterval(async () => {
-  if (!state.desktop || !state.batchRunning) return
-  try {
-    const data = await api('batch/progress')
-    if (data.progress && data.active) {
+// 定时器只随本次批量操作存活，忽略结束后才返回的进度。
+function watchBatchProgress() {
+  let previous = ''
+  let stopped = false
+  let reading = false
+  const timer = setInterval(async () => {
+    if (reading || document.hidden) return
+    reading = true
+    try {
+      const data = await api('batch/progress')
+      if (stopped || !data.progress || !data.active) return
       const text = JSON.stringify(data.progress)
-      if (text === batchProgressText) return
-      batchProgressText = text
+      if (text === previous) return
+      previous = text
       state.batchProgress = data.progress
       schedulePage()
-    }
-  } catch { /* 忽略 */ }
-}, 400)
+    } catch { /* 忽略 */ }
+    finally { reading = false }
+  }, 400)
+  return () => { stopped = true; clearInterval(timer) }
+}
 
 void bootstrap()

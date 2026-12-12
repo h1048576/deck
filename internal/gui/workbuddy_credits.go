@@ -278,7 +278,13 @@ const installCreditsJS = `function installWorkbuddyCredits(options) {
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', close);
     window.addEventListener('blur', close);
-    const observer = new MutationObserver(schedule);
+    const touchesToolbar = node => node.nodeType === 1 &&
+      (node.matches(options.container) || node.querySelector(options.container));
+    const observer = new MutationObserver(records => {
+      if (!frame && records.some(record => record.target.closest?.(options.container) ||
+          Array.prototype.some.call(record.addedNodes, touchesToolbar) ||
+          Array.prototype.some.call(record.removedNodes, touchesToolbar))) schedule();
+    });
     observer.observe(document.documentElement, { childList: true, subtree: true });
     window[key] = {
       get state() { return state; },
@@ -328,32 +334,8 @@ func creditsInjection(id string, enabled bool) string {
 	return "(" + installCreditsJS + ")(" + string(payload) + ")"
 }
 
-// watchWorkbuddyCredits 每分钟查询一次积分，并持续推送到应用页面；连接释放或重连后自动结束。
 func watchWorkbuddyCredits(conn *pageConnection) {
-	generation := conn.currentGeneration()
-	go func() {
-		var expression string
-		var fetchedAt time.Time
-		ticker := time.NewTicker(3 * time.Second)
-		defer ticker.Stop()
-		for {
-			if conn.currentGeneration() != generation {
-				return
-			}
-			if fetchedAt.IsZero() || time.Since(fetchedAt) >= time.Minute {
-				payload, _ := json.Marshal(loadWorkbuddyCredits())
-				fetchedAt = time.Now()
-				version := jsString(string(payload))
-				expression = fmt.Sprintf(`(() => { const credits = window.__wideWorkbuddyCredits; return !credits || credits.key === %s || credits.update(%s, %s); })()`, version, payload, version)
-				if conn.currentGeneration() != generation {
-					return
-				}
-			}
-			// 页面刷新后脚本状态会重置，周期推送保证积分尽快恢复显示。
-			conn.evaluateAll(expression)
-			<-ticker.C
-		}
-	}()
+	watchUsage(conn, "__wideWorkbuddyCredits", loadWorkbuddyCredits)
 }
 
 func loadWorkbuddyCredits() workbuddyCredits {

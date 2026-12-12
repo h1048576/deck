@@ -53,8 +53,6 @@ type applicationRuntime struct {
 	cache         map[string]detectCacheEntry
 	pendingDetect map[string]*detectWaiter
 	detectMutex   sync.Mutex
-	detectResults map[string]*installation
-	detectErrors  map[string]error
 }
 
 func newApplicationRuntime(scriptsDir string) *applicationRuntime {
@@ -63,8 +61,6 @@ func newApplicationRuntime(scriptsDir string) *applicationRuntime {
 		connections:   map[string]*pageConnection{},
 		cache:         map[string]detectCacheEntry{},
 		pendingDetect: map[string]*detectWaiter{},
-		detectResults: map[string]*installation{},
-		detectErrors:  map[string]error{},
 		installs:      newInstallationStore(filepath.Join(appdir.RuntimeData(), "detect-cache.json")),
 	}
 	rt.droid = newDroidRuntime(rt)
@@ -115,27 +111,22 @@ func (rt *applicationRuntime) disposeConnection(id string) {
 func (rt *applicationRuntime) DetectApplication(id string, path string, force bool) (*installation, error) {
 	key := id + "\x00" + path
 	rt.detectMutex.Lock()
-	if !force {
-		if cached, ok := rt.cache[key]; ok && time.Now().Before(cached.expires) {
-			if cached.value == nil {
-				rt.detectMutex.Unlock()
-				return nil, nil
-			}
-			// 安装更新可能移除旧路径；缓存只省去扫描，不能跳过路径有效性检查。
-			if info, err := os.Stat(cached.value.Path); err == nil && !info.IsDir() {
-				rt.detectMutex.Unlock()
-				return cached.value, nil
-			}
-			force = true
-		}
-	}
 	if waiter, ok := rt.pendingDetect[key]; ok {
 		rt.detectMutex.Unlock()
-		waiter.wait()
-		rt.detectMutex.Lock()
-		value, valueErr := rt.detectResults[key], rt.detectErrors[key]
+		<-waiter.done
+		return waiter.value, waiter.err
+	}
+	cached, ok := rt.cache[key]
+	if !force && ok && time.Now().Before(cached.expires) {
 		rt.detectMutex.Unlock()
-		return value, valueErr
+		if cached.value == nil {
+			return nil, nil
+		}
+		// 文件系统访问不能阻塞其他应用的缓存查询。
+		if info, err := os.Stat(cached.value.Path); err == nil && !info.IsDir() {
+			return cached.value, nil
+		}
+		return rt.DetectApplication(id, path, true)
 	}
 	waiter := &detectWaiter{done: make(chan struct{})}
 	rt.pendingDetect[key] = waiter
@@ -157,31 +148,26 @@ func (rt *applicationRuntime) DetectApplication(id string, path string, force bo
 			rt.installs.save(key, value)
 		}
 	}
+	rt.detectMutex.Lock()
 	if err == nil {
 		ttl := time.Duration(settings.InstallCacheMs) * time.Millisecond
 		if value == nil {
 			ttl = time.Duration(settings.MissingInstallCacheMs) * time.Millisecond
 		}
-		rt.detectMutex.Lock()
 		rt.cache[key] = detectCacheEntry{value: value, expires: time.Now().Add(ttl)}
-		rt.detectMutex.Unlock()
 	}
-	rt.detectMutex.Lock()
-	rt.detectResults[key] = value
-	rt.detectErrors[key] = err
+	waiter.value, waiter.err = value, err
 	delete(rt.pendingDetect, key)
+	close(waiter.done)
 	rt.detectMutex.Unlock()
-	waiter.finish()
 	return value, err
 }
 
 type detectWaiter struct {
-	done chan struct{}
-	once sync.Once
+	done  chan struct{}
+	value *installation
+	err   error
 }
-
-func (w *detectWaiter) wait()   { <-w.done }
-func (w *detectWaiter) finish() { w.once.Do(func() { close(w.done) }) }
 
 func (rt *applicationRuntime) scriptFile(id string) string {
 	return filepath.Join(rt.scriptsDir, id+"-wide", id+".ps1")

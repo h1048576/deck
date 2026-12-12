@@ -101,6 +101,7 @@ func Run(version string) error {
 			log.Printf("%s: %+v", appdir.Name, err)
 		},
 	})
+	h.notify = func() { app.Event.Emit("deck:notice") }
 	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "main",
 		Title:            appdir.Name,

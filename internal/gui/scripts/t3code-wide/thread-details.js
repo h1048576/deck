@@ -20,8 +20,7 @@
   };
   const resizeObserver = new ResizeObserver(updateDetailsInset);
 
-  const observeDetails = () => {
-    const panel = document.querySelector(panelSelector);
+  const observeDetails = panel => {
     const canvas = panel?.parentElement?.matches('[data-chat-canvas]') ? panel.parentElement : null;
     if (panel === observedPanel && canvas === observedCanvas) return;
     resizeObserver.disconnect();
@@ -41,8 +40,7 @@
     }
   }, true);
 
-  const collapseDefault = () => {
-    const panel = document.querySelector(panelSelector);
+  const collapseDefault = panel => {
     if (!panel) return;
     const thread = panel.getAttribute('data-workspace-focus-key') || location.href;
     if (handled.has(thread)) return;
@@ -52,16 +50,25 @@
     if (clickedRoute !== location.href) toggle.click();
   };
 
-  const observer = new MutationObserver(() => {
-    collapseDefault();
-    observeDetails();
+  const sync = () => {
+    const panel = document.querySelector(panelSelector);
+    collapseDefault(panel);
+    observeDetails(panel);
+  };
+  const scope = '[data-panel-layout-controls], [data-thread-details-panel]';
+  const containsControls = node => node.nodeType === 1 && (node.matches(scope) || node.querySelector(scope));
+  const observer = new MutationObserver(records => {
+    if (records.some(record => (record.type === 'attributes' &&
+        (record.attributeName === 'data-thread-details-panel' || record.target.closest(scope))) ||
+        record.target.closest?.('[data-panel-layout-controls]') ||
+        Array.prototype.some.call(record.addedNodes, containsControls) ||
+        Array.prototype.some.call(record.removedNodes, containsControls))) sync();
   });
   observer.observe(document.documentElement, {
     childList: true, subtree: true, attributes: true,
-    attributeFilter: ['aria-pressed', 'data-workspace-focus-key'],
+    attributeFilter: ['aria-pressed', 'data-workspace-focus-key', 'data-thread-details-panel', 'disabled'],
   });
   window.__deckT3ThreadDetails = observer;
-  collapseDefault();
-  observeDetails();
+  sync();
   return true;
 })()
