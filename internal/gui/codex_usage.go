@@ -1,12 +1,24 @@
 package gui
 
 import (
-	_ "embed"
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
 )
 
-//go:embed scripts/codex-wide/read-usage.js
-var codexReadUsageSource string
+const codexUsageURL = "https://chatgpt.com/backend-api/wham/usage"
+
+var codexHTTPClient = &http.Client{Timeout: 10 * time.Second}
 
 type modelUsageItem struct {
 	Label string   `json:"label"`
@@ -19,53 +31,250 @@ type modelUsage struct {
 	Error string           `json:"error"`
 }
 
-func loadCodexUsage(port int) modelUsage {
-	failure := func(message string) modelUsage {
-		return modelUsage{Items: []modelUsageItem{}, Error: message}
-	}
-	targets, err := readTargets(port, func(string) bool { return true })
-	if err != nil || len(targets) == 0 {
-		return failure("无法连接 Codex，请先通过 deck 启动 Codex")
-	}
-	result := failure("尚未读取到 Codex 用量，请登录并打开一个聊天后刷新")
-	for _, target := range targets {
-		session, err := newCdpConn(target.WebSocketDebuggerURL)
-		if err != nil {
-			continue
-		}
-		params := make(map[string]any)
-		params["expression"] = codexReadUsageSource
-		params["returnByValue"] = true
-		params["awaitPromise"] = true
-		response, err := session.command("Runtime.evaluate", params)
-		session.close()
-		if err != nil {
-			result = failure("Codex 用量查询超时或连接已断开，请稍后刷新")
-			continue
-		}
-		value := decodeModelUsage(response)
-		if value == nil {
-			continue
-		}
-		if value.Error == "" && len(value.Items) > 0 {
-			return *value
-		}
-		if value.Error != "" {
-			result = failure(value.Error)
-		}
-	}
-	return result
+type codexAuth struct {
+	AccessToken string
+	AccountID   string
 }
 
-func decodeModelUsage(response json.RawMessage) *modelUsage {
-	var envelope struct {
-		Result struct {
-			Value *modelUsage `json:"value"`
-		} `json:"result"`
-		ExceptionDetails json.RawMessage `json:"exceptionDetails"`
+func codexHome() (string, error) {
+	if dir := strings.TrimSpace(os.Getenv("CODEX_HOME")); dir != "" {
+		return dir, nil
 	}
-	if json.Unmarshal(response, &envelope) != nil || len(envelope.ExceptionDetails) != 0 {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".codex"), nil
+}
+
+// readCodexAuth 只读取 Codex 的 ChatGPT 登录凭据，不刷新也不写回，避免与 Codex 自身的令牌轮换冲突。
+func readCodexAuth(home string) (codexAuth, string) {
+	data, err := os.ReadFile(filepath.Join(home, "auth.json"))
+	if err != nil {
+		return codexAuth{}, "未找到 Codex 登录信息，请先登录 Codex"
+	}
+	var file struct {
+		Tokens struct {
+			AccessToken string `json:"access_token"`
+			AccountID   string `json:"account_id"`
+		} `json:"tokens"`
+	}
+	if json.Unmarshal(data, &file) != nil || strings.TrimSpace(file.Tokens.AccessToken) == "" {
+		return codexAuth{}, "Codex 未使用 ChatGPT 账号登录，无法查询用量"
+	}
+	auth := codexAuth{AccessToken: file.Tokens.AccessToken, AccountID: file.Tokens.AccountID}
+	if jwtExpired(auth.AccessToken) {
+		return codexAuth{}, "Codex 登录已过期，请打开一次 Codex 后刷新"
+	}
+	return auth, ""
+}
+
+func jwtExpired(token string) bool {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return false
+	}
+	var claims struct {
+		Exp int64 `json:"exp"`
+	}
+	if json.Unmarshal(payload, &claims) != nil || claims.Exp == 0 {
+		return false
+	}
+	return time.Now().Unix() >= claims.Exp
+}
+
+type codexWindow struct {
+	UsedPercent   *float64 `json:"used_percent"`
+	WindowSeconds int64    `json:"limit_window_seconds"`
+	ResetAt       int64    `json:"reset_at"`
+}
+
+func codexWindowLabel(seconds int64, index int) string {
+	switch {
+	case seconds <= 0 && index == 0:
+		return "主要周期"
+	case seconds <= 0:
+		return "次要周期"
+	case seconds%604800 == 0:
+		return fmt.Sprintf("%d 周", seconds/604800)
+	case seconds%86400 == 0:
+		return fmt.Sprintf("%d 天", seconds/86400)
+	case seconds%3600 == 0:
+		return fmt.Sprintf("%d 小时", seconds/3600)
+	}
+	return fmt.Sprintf("%d 分钟", int64(math.Round(float64(seconds)/60)))
+}
+
+func codexUsageItems(windows []*codexWindow, suffix string) []modelUsageItem {
+	items := []modelUsageItem{}
+	for index, window := range windows {
+		if window == nil {
+			continue
+		}
+		item := modelUsageItem{Label: codexWindowLabel(window.WindowSeconds, index) + suffix, Reset: "—"}
+		if window.UsedPercent != nil {
+			used := math.Round(*window.UsedPercent)
+			item.Used = &used
+		}
+		if window.ResetAt > 0 {
+			item.Reset = time.Unix(window.ResetAt, 0).Format("2006/01/02 15:04:05")
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
+func fetchCodexUsage(auth codexAuth) ([]modelUsageItem, string) {
+	request, err := http.NewRequest(http.MethodGet, codexUsageURL, nil)
+	if err != nil {
+		return nil, "Codex 用量查询失败"
+	}
+	request.Header.Set("Authorization", "Bearer "+auth.AccessToken)
+	request.Header.Set("User-Agent", "codex-cli")
+	if auth.AccountID != "" {
+		request.Header.Set("chatgpt-account-id", auth.AccountID)
+	}
+	response, err := codexHTTPClient.Do(request)
+	if err != nil {
+		return nil, "Codex 用量查询失败，请检查网络"
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+		return nil, "Codex 登录已失效，请打开一次 Codex 后刷新"
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Sprintf("Codex 用量查询失败（HTTP %d）", response.StatusCode)
+	}
+	var data struct {
+		RateLimit *struct {
+			Primary   *codexWindow `json:"primary_window"`
+			Secondary *codexWindow `json:"secondary_window"`
+		} `json:"rate_limit"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&data); err != nil || data.RateLimit == nil {
+		return nil, "当前 Codex 账号暂无用量数据，请检查登录状态或账号类型"
+	}
+	items := codexUsageItems([]*codexWindow{data.RateLimit.Primary, data.RateLimit.Secondary}, "")
+	if len(items) == 0 {
+		return nil, "当前 Codex 账号暂无用量数据"
+	}
+	return items, ""
+}
+
+// readCodexSessionUsage 读取 Codex 写入会话日志的最近一次额度，不需要联网，但只反映最后一次对话时的状态。
+func readCodexSessionUsage(home string) []modelUsageItem {
+	type logFile struct {
+		path string
+		time time.Time
+	}
+	var files []logFile
+	_ = filepath.WalkDir(filepath.Join(home, "sessions"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasPrefix(entry.Name(), "rollout-") || !strings.HasSuffix(entry.Name(), ".jsonl") {
+			return nil
+		}
+		if info, err := entry.Info(); err == nil {
+			files = append(files, logFile{path, info.ModTime()})
+		}
+		return nil
+	})
+	sort.Slice(files, func(i, j int) bool { return files[i].time.After(files[j].time) })
+	if len(files) > 5 {
+		files = files[:5]
+	}
+	type limitWindow struct {
+		UsedPercent   *float64 `json:"used_percent"`
+		WindowMinutes int64    `json:"window_minutes"`
+		ResetsAt      int64    `json:"resets_at"`
+	}
+	for _, file := range files {
+		for _, line := range tailLines(file.path, 2<<20) {
+			if !bytes.Contains(line, []byte(`"rate_limits"`)) {
+				continue
+			}
+			var entry struct {
+				Payload struct {
+					RateLimits *struct {
+						Primary   *limitWindow `json:"primary"`
+						Secondary *limitWindow `json:"secondary"`
+					} `json:"rate_limits"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal(line, &entry) != nil || entry.Payload.RateLimits == nil {
+				continue
+			}
+			now := time.Now().Unix()
+			windows := make([]*codexWindow, 0, 2)
+			for _, source := range []*limitWindow{entry.Payload.RateLimits.Primary, entry.Payload.RateLimits.Secondary} {
+				if source == nil {
+					windows = append(windows, nil)
+					continue
+				}
+				window := &codexWindow{UsedPercent: source.UsedPercent, WindowSeconds: source.WindowMinutes * 60, ResetAt: source.ResetsAt}
+				// 记录中的周期已过期，说明之后没有新用量，当前周期从 0 开始。
+				if source.ResetsAt > 0 && source.ResetsAt <= now {
+					zero := 0.0
+					window.UsedPercent, window.ResetAt = &zero, 0
+				}
+				windows = append(windows, window)
+			}
+			if items := codexUsageItems(windows, "（会话记录）"); len(items) > 0 {
+				return items
+			}
+		}
+	}
+	return nil
+}
+
+// tailLines 返回文件末尾最多 limit 字节内的完整行，按从新到旧排列。
+func tailLines(path string, limit int64) [][]byte {
+	file, err := os.Open(path)
+	if err != nil {
 		return nil
 	}
-	return envelope.Result.Value
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil
+	}
+	offset := int64(0)
+	if info.Size() > limit {
+		offset = info.Size() - limit
+	}
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return nil
+	}
+	data, err := io.ReadAll(file)
+	if err != nil {
+		return nil
+	}
+	lines := bytes.Split(data, []byte("\n"))
+	if offset > 0 && len(lines) > 0 {
+		lines = lines[1:]
+	}
+	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+		lines[i], lines[j] = lines[j], lines[i]
+	}
+	return lines
+}
+
+func loadCodexUsage() modelUsage {
+	home, err := codexHome()
+	if err != nil {
+		return modelUsage{Items: []modelUsageItem{}, Error: "无法定位 Codex 配置目录"}
+	}
+	auth, message := readCodexAuth(home)
+	if message == "" {
+		var items []modelUsageItem
+		if items, message = fetchCodexUsage(auth); message == "" {
+			return modelUsage{Items: items}
+		}
+	}
+	if items := readCodexSessionUsage(home); len(items) > 0 {
+		return modelUsage{Items: items}
+	}
+	return modelUsage{Items: []modelUsageItem{}, Error: message}
 }

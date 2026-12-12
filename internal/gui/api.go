@@ -205,7 +205,7 @@ func (h *host) buildRouter() *http.ServeMux {
 	})
 
 	mux.HandleFunc("GET /api/usage/codex", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, http.StatusOK, loadCodexUsage(h.store.Prefs().Applications[settings.Codex].Port))
+		writeJSON(rw, http.StatusOK, loadCodexUsage())
 	})
 	mux.HandleFunc("GET /api/usage/workbuddy", func(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, http.StatusOK, loadWorkbuddyCredits())
@@ -214,7 +214,7 @@ func (h *host) buildRouter() *http.ServeMux {
 		writeJSON(rw, http.StatusOK, loadDroidUsage())
 	})
 	mux.HandleFunc("GET /api/usage/antigravity", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, http.StatusOK, h.rt.loadAntigravityUsage(h.store.Prefs().Applications[settings.Antigravity].ExecutablePath))
+		writeJSON(rw, http.StatusOK, loadAntigravityUsage())
 	})
 
 	mux.HandleFunc("GET /api/harness/inventory", func(rw http.ResponseWriter, r *http.Request) {
