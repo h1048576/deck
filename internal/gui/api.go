@@ -777,19 +777,52 @@ func (h *host) buildRouter() *http.ServeMux {
 			return
 		}
 		prefs := h.store.Prefs()
-		runErr := h.rt.RunApplication(id, body.Action, prefs.Applications[id], report, prefs.StartupMode, nil)
-		reportMu.Lock()
-		operationRunning = false
-		detail := failureDetail
-		reportMu.Unlock()
-		h.endOperation()
-		h.flushAfterOperation()
-		if runErr != nil {
-			message := detail
-			if message == "" {
-				message = runErr.Error()
+		// 应用进程拉起、拿到调试端口后界面设置的注入仍可能持续数十秒。
+		// 此时先返回，让启动按钮立即恢复可用，注入结果通过通知推送。
+		launched := make(chan struct{})
+		var launchedOnce sync.Once
+		onStage := func(stage string) {
+			if stage == "applying" {
+				launchedOnce.Do(func() { close(launched) })
 			}
-			writeJSON(rw, http.StatusOK, JobResult{Success: false, Message: message})
+		}
+		finished := make(chan error, 1)
+		go func() {
+			runErr := h.rt.RunApplication(id, body.Action, prefs.Applications[id], report, prefs.StartupMode, onStage)
+			reportMu.Lock()
+			operationRunning = false
+			detail := failureDetail
+			reportMu.Unlock()
+			h.endOperation()
+			h.flushAfterOperation()
+			if runErr != nil && detail == "" {
+				detail = runErr.Error()
+			}
+			if runErr != nil {
+				finished <- fmt.Errorf("%s", detail)
+				return
+			}
+			finished <- nil
+		}()
+		var runErr error
+		select {
+		case <-launched:
+			if body.Action == "apply" && !settings.Applications[id].FontScript {
+				go func() {
+					if err := <-finished; err != nil {
+						h.pushNotice(JobResult{Success: false, Message: err.Error()})
+						return
+					}
+					h.pushNotice(JobResult{Success: true, Message: fmt.Sprintf("%s 界面设置已生效。", name)})
+				}()
+				writeJSON(rw, http.StatusOK, JobResult{Success: true, Message: fmt.Sprintf("%s 已启动，正在应用界面设置…", name)})
+				return
+			}
+			runErr = <-finished
+		case runErr = <-finished:
+		}
+		if runErr != nil {
+			writeJSON(rw, http.StatusOK, JobResult{Success: false, Message: runErr.Error()})
 			return
 		}
 		if settings.Applications[id].FontScript {
