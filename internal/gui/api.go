@@ -218,11 +218,7 @@ func (h *host) buildRouter() *http.ServeMux {
 	})
 
 	mux.HandleFunc("GET /api/harness/inventory", func(rw http.ResponseWriter, r *http.Request) {
-		includeSkills := r.URL.Query().Get("skills") != "0"
-		writeJSON(rw, http.StatusOK, h.harness.Inventory(includeSkills))
-	})
-	mux.HandleFunc("GET /api/harness/skills", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, http.StatusOK, h.harness.SkillsInventory())
+		writeJSON(rw, http.StatusOK, h.harness.Inventory())
 	})
 	mux.HandleFunc("GET /api/harness/agents-preview", func(rw http.ResponseWriter, r *http.Request) {
 		if value, err := h.harness.PreviewAgents(); err != nil {
@@ -241,43 +237,6 @@ func (h *host) buildRouter() *http.ServeMux {
 		h.flushAfterOperation()
 		writeResult(rw, result, err)
 	})
-	mux.HandleFunc("POST /api/harness/sync-skills", func(rw http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Source  any `json:"source"`
-			SkillID any `json:"skillId"`
-		}
-		if err := decodeBody(r, &body); err != nil {
-			writeError(rw, err)
-			return
-		}
-		if err := h.beginOperation("操作正在执行，请稍后再试。"); err != nil {
-			writeError(rw, err)
-			return
-		}
-		result, err := h.harness.SyncSkills(body.Source, body.SkillID)
-		h.endOperation()
-		h.flushAfterOperation()
-		writeResult(rw, result, err)
-	})
-	mux.HandleFunc("POST /api/harness/delete-skills", func(rw http.ResponseWriter, r *http.Request) {
-		var body struct {
-			ID      any `json:"id"`
-			SkillID any `json:"skillId"`
-		}
-		if err := decodeBody(r, &body); err != nil {
-			writeError(rw, err)
-			return
-		}
-		if err := h.beginOperation("操作正在执行，请稍后再试。"); err != nil {
-			writeError(rw, err)
-			return
-		}
-		result, err := h.harness.DeleteSkills(body.ID, body.SkillID)
-		h.endOperation()
-		h.flushAfterOperation()
-		writeResult(rw, result, err)
-	})
-
 	mux.HandleFunc("GET /api/models/inventory", func(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, http.StatusOK, h.models.Inventory())
 	})

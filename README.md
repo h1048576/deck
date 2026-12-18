@@ -43,7 +43,6 @@ deck 不包含受管应用，请先安装需要使用的 AI 编程工具。发�
 | 配置类型 | 支持范围 | 操作 |
 | --- | --- | --- |
 | 指令文件 | Claude、Agents、Droid、Codex | 预览 `~/.claude/CLAUDE.md`，同步到其他工具的 `AGENTS.md` |
-| Skills | Claude、Agents、Droid、Codex | 查看、同步、删除技能；Claude 与 Agents 支持双向同步 |
 | Models | Claude、Droid、DSH、pi、OpenCode | 新增、编辑、复制、删除、排序和批量修改模型配置 |
 | MCPs | Claude、Codex | 新增、编辑、复制和删除 MCP 服务器，支持 stdio 与 HTTP 传输 |
 

@@ -51,7 +51,7 @@ const DEFAULT_APPLICATIONS = {
 const DEFAULT_APPEARANCE = { fontFamily: 'Maple Mono NF CN', fontSize: 17, mode: 'compact' }
 const DEFAULT_FONT_OPTIONS = ['default', 'Maple Mono NF CN', 'Cascadia Mono, LXGW WenKai Mono', 'Maple Mono Normal NF CN']
 const DEFAULT_TERMINAL = { fontFamily: 'Maple Mono NF CN', fontSize: 12, fontWeight: 100, windowSize: '120x30', windowSizeOptions: ['120x30', '168x48'], settingsPaths: [] }
-const DEFAULT_HARNESS_SETTINGS = { skillsCollapsed: true, modelsCollapsed: true, mcpsCollapsed: true }
+const DEFAULT_HARNESS_SETTINGS = { modelsCollapsed: true, mcpsCollapsed: true }
 const SYSTEM_FONT = '"Segoe UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif'
 const BATCH_ACTION_LABELS = { start: '启动', restart: '重启', exit: '退出' }
 const BATCH_STAGE_LABELS = { queued: '等待处理…', detecting: '检测安装…', checking: '检查运行状态…', stopping: '正在退出…', starting: '正在启动…', waiting: '等待窗口就绪…', applying: '正在应用界面设置…', maximizing: '正在最大化窗口…' }
@@ -940,7 +940,6 @@ function renderSettingsPage() {
   harnessSection.setAttribute('aria-label', 'Harness 设置')
   harnessSection.appendChild(el('h2', '', 'Harness'))
   const harnessList = el('div', 'settings-list')
-  harnessList.appendChild(SettingRow('Skills 折叠', null, null, Switch('Skills 折叠', state.harnessSettings.skillsCollapsed, disabled, value => changeHarnessSetting('skillsCollapsed', value))))
   harnessList.appendChild(SettingRow('Models 折叠', null, null, Switch('Models 折叠', state.harnessSettings.modelsCollapsed, disabled, value => changeHarnessSetting('modelsCollapsed', value))))
   harnessList.appendChild(SettingRow('MCPs 折叠', null, null, Switch('MCPs 折叠', state.harnessSettings.mcpsCollapsed, disabled, value => changeHarnessSetting('mcpsCollapsed', value))))
   harnessSection.appendChild(harnessList)
@@ -982,7 +981,7 @@ function renderTerminalSection() {
   const expanded = state.terminalExpanded
   const font = FontControl({ id: 'terminal-fontFamily', label: 'Windows Terminal 字体', value: state.terminal.fontFamily, fonts: state.fontOptions, disabled: !state.ready || !!state.bootError, error, onChange: value => updateTerminalFont(value) })
   const fontRow = SettingRow('字体', 'terminal-fontFamily', error, font.node)
-  // 与 Harness 页 Skills 一致：箭头放在名称左侧，展开后在下方列出写入的配置文件。
+  // 与 Harness 页的配置列表一致：箭头放在名称左侧，展开后在下方列出写入的配置文件。
   const label = el('div', 'setting-label')
   const disclosure = el('button', 'harness-disclosure')
   disclosure.type = 'button'

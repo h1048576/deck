@@ -1,7 +1,7 @@
-// Harness 页：AGENTS.md 同步、Skills、Models、MCPs。
+// Harness 页：AGENTS.md 同步、Models、MCPs。
 import { el, html, icon } from './controls.js'
 import { api, messageOf } from './api.js'
-import { agentsResource, skillsResource, modelsResource, mcpsResource, displayHarnessPath, emptyHarnesses } from './resources.js'
+import { agentsResource, modelsResource, mcpsResource, displayHarnessPath } from './resources.js'
 import { ModelEditorDialog, McpEditorDialog, ModelBatchDialog, ModelDialog, DEFAULT_MODEL_BASE_URL } from './dialogs.js'
 
 const MODEL_HARNESSES = ['claude', 'droid', 'dsh', 'pi', 'opencode']
@@ -13,8 +13,6 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
   const container = el('div', 'settings-page harness-page')
 
   const state = {
-    skillsOpen: true,
-    expanded: {},
     modelsSectionOpen: true,
     mcpsSectionOpen: true,
     operation: null,
@@ -33,7 +31,6 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
   }
 
   let agentsSnapshot = null
-  let skillsSnapshot = null
   let modelsSnapshot = null
   let mcpsSnapshot = null
 
@@ -87,72 +84,33 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
     })
   }
 
-  // 四个数据源各自发布加载中和完成状态，合并到下一帧只重绘一次。
+  // 三个数据源各自发布加载中和完成状态，合并到下一帧只重绘一次。
   let renderFrame = 0
   const scheduleRender = () => { if (!renderFrame) renderFrame = requestAnimationFrame(() => { renderFrame = 0; render() }) }
   const subscribe = (resource, setter) => resource.subscribe(snapshot => { setter(snapshot); scheduleRender() })
   subscribe(agentsResource, next => { agentsSnapshot = next })
-  subscribe(skillsResource, next => { skillsSnapshot = next })
   subscribe(modelsResource, next => { modelsSnapshot = next })
   subscribe(mcpsResource, next => { mcpsSnapshot = next })
 
   function refreshAll(invalidate = true) {
     if (invalidate) {
       agentsResource.invalidate()
-      skillsResource.invalidate()
       modelsResource.invalidate()
       mcpsResource.invalidate()
     }
-    return Promise.all([agentsResource.refresh(true), skillsResource.refresh(true), modelsResource.refresh(true), mcpsResource.refresh(true)])
+    return Promise.all([agentsResource.refresh(true), modelsResource.refresh(true), mcpsResource.refresh(true)])
   }
 
   // 进入页面或回到窗口时只刷新超过 maxAge 的数据，避免短时间内重复扫描配置目录。
   function refreshStale(maxAge = 2000) {
     const now = Date.now()
-    return Promise.all([agentsResource, skillsResource, modelsResource, mcpsResource].map(resource => {
+    return Promise.all([agentsResource, modelsResource, mcpsResource].map(resource => {
       const snapshot = resource.snapshot()
       return now - snapshot.updatedAt >= maxAge ? resource.refresh(true) : Promise.resolve()
     }))
   }
 
-  function refreshSkills(invalidate = true) {
-    if (invalidate) skillsResource.invalidate()
-    return skillsResource.refresh(true)
-  }
-
-  function skillActions(id, count, skillId, available = true) {
-    if (id !== 'claude' && id !== 'agents' && skillId === undefined) return null
-    const scope = `${id}:${skillId ?? 'all'}`
-    const target = id === 'claude' ? 'agents' : 'claude'
-    const name = skillId ? `技能 ${skillId}` : `${id === 'claude' ? 'Claude' : 'Agents'} 的全部 ${count} 个技能`
-    const wrap = el('div', 'harness-actions')
-    const locked = state.locked || hasDialog()
-    if (id === 'claude' || id === 'agents') {
-      const sync = el('button', 'button secondary harness-action')
-      sync.innerHTML = `${state.operation === `sync:${scope}` ? icon('refreshCw', 14) + '' : icon('copy', 14)}<span>同步${target}</span>`
-      sync.title = `将${name}复制到 ${target}，同名技能会替换并将旧版本移到回收站`
-      sync.setAttribute('aria-label', `${name}，同步${target}`)
-      sync.disabled = locked || !count || !available
-      sync.addEventListener('click', () => {
-        void run(`sync:${scope}`, () => api('harness/sync-skills', { source: id, skillId }))
-      })
-      wrap.appendChild(sync)
-    }
-    if (skillId !== undefined) {
-      const remove = el('button', 'button secondary harness-action harness-delete')
-      remove.innerHTML = `${state.operation === `delete:${scope}` ? icon('refreshCw', 14) : icon('trash2', 14)}<span>删除</span>`
-      remove.title = `将${name}移到回收站`
-      remove.setAttribute('aria-label', `${name}，删除`)
-      remove.disabled = locked || !count
-      remove.addEventListener('click', () => {
-        void run(`delete:${scope}`, () => api('harness/delete-skills', { id, skillId }), { quiet: true })
-      })
-      wrap.appendChild(remove)
-    }
-    return wrap
-  }
-
-  async function run(key, action, options = {}) {
+  async function run(key, action) {
     if (state.locked || isDisabled() || hasDialog()) return
     onNotice('', false)
     state.operation = key
@@ -162,14 +120,13 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
     render()
     try {
       const next = await action()
-      state.result = options.quiet && next.success ? null : next
-      if (!options.quiet || !next.success) onNotice(next.message, !next.success)
+      state.result = next
+      onNotice(next.message, !next.success)
     } catch (error) {
       state.result = { success: false, completed: 0, failed: 1, message: messageOf(error) }
       onNotice(messageOf(error), true)
     } finally {
-      if (options.scope === 'all') await refreshAll()
-      else { await refreshSkills(); void modelsResource.refresh(true); void mcpsResource.refresh(true) }
+      await refreshAll()
       state.operation = null
       state.locked = false
       onBusyChange(false)
@@ -214,9 +171,6 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
     if (!container.isConnected) return
     container.textContent = ''
     const agents = agentsSnapshot ? agentsSnapshot.data.agentsSource : { path: '~/.claude/CLAUDE.md', exists: false }
-    const harnesses = skillsSnapshot ? skillsSnapshot.data : emptyHarnesses
-    const skillsBusy = skillsSnapshot ? skillsSnapshot.loading : false
-    const skillsError = skillsSnapshot ? skillsSnapshot.error : ''
     const agentsLoading = agentsSnapshot ? agentsSnapshot.loading : false
     state.locked = isDisabled() || !!state.operation
 
@@ -248,7 +202,7 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
     syncButton.innerHTML = `${state.operation === 'agents' ? icon('refreshCw', 14) : icon('copy', 14)}<span>同步</span>`
     syncButton.disabled = state.locked || hasDialog() || !agents.exists
     syncButton.addEventListener('click', () => {
-      void run('agents', () => api('harness/sync-agents', {}), { scope: 'all' })
+      void run('agents', () => api('harness/sync-agents', {}))
     })
     docActions.appendChild(previewButton)
     docActions.appendChild(syncButton)
@@ -259,91 +213,6 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
     note.textContent = `以 Claude 的 CLAUDE.md 为源文件，同步为 .factory、.codex、.agents、.dsh 下的 AGENTS.md。${agents.exists ? '' : '源文件未找到。'}`
     agentsSection.appendChild(note)
     container.appendChild(agentsSection)
-
-    // ---- Skills ----
-    const allSkillsExpanded = state.skillsOpen && harnesses.every(harness => state.expanded[harness.id])
-    container.appendChild(sectionHeading('Skills', state.skillsOpen, 'harness-skills-content',
-      () => { state.skillsOpen = !state.skillsOpen; render() },
-      [
-        expandToggle('Skills', allSkillsExpanded, () => {
-          harnesses.forEach(harness => { state.expanded[harness.id] = !allSkillsExpanded })
-          if (!allSkillsExpanded) state.skillsOpen = true
-          render()
-        }),
-        (() => {
-          const refresh = el('button', 'icon-button')
-          refresh.setAttribute('aria-label', '刷新 Skills')
-          refresh.title = '刷新'
-          refresh.disabled = state.locked
-          refresh.innerHTML = icon('refreshCw', 15, 2, skillsBusy ? 'spin' : '')
-          refresh.addEventListener('click', () => { void refreshSkills(false) })
-          return refresh
-        })(),
-      ]))
-
-    const skillsContent = el('div')
-    skillsContent.id = 'harness-skills-content'
-    skillsContent.hidden = !state.skillsOpen
-    if (skillsError) {
-      const error = el('p', 'field-error', `读取 Skills 失败：${skillsError}`)
-      error.setAttribute('role', 'alert')
-      skillsContent.appendChild(error)
-    }
-    harnesses.forEach(harness => {
-      const section = el('section', 'settings-group harness-skills-group')
-      section.setAttribute('aria-label', `${harness.name} skills`)
-      const list = el('div', 'settings-list')
-      const head = el('div', 'setting-row harness-skills-header')
-      const folderLabel = el('div', 'harness-folder-label')
-      const disclosure = el('button', 'harness-disclosure')
-      disclosure.setAttribute('aria-label', `${harness.name}，${harness.skills.length} 个技能`)
-      disclosure.setAttribute('aria-expanded', state.expanded[harness.id] ? 'true' : 'false')
-      disclosure.setAttribute('aria-controls', `skills-${harness.id}`)
-      disclosure.appendChild(html('span', '', icon('chevronDown', 16, 2, state.expanded[harness.id] ? 'open' : '')))
-      disclosure.appendChild(el('span', '', harness.name))
-      disclosure.appendChild(el('span', 'harness-count', skillsBusy ? '…' : String(harness.skills.length)))
-      disclosure.addEventListener('click', () => { state.expanded[harness.id] = !state.expanded[harness.id]; render() })
-      folderLabel.appendChild(disclosure)
-      const skillsPath = el('p', 'harness-path', displayHarnessPath(harness.skillsPath))
-      skillsPath.title = displayHarnessPath(harness.skillsPath)
-      folderLabel.appendChild(skillsPath)
-      head.appendChild(folderLabel)
-      const actions = skillActions(harness.id, harness.skills.length)
-      if (actions) head.appendChild(actions)
-      list.appendChild(head)
-      if (state.expanded[harness.id]) {
-        const skillList = el('div', 'harness-skill-list')
-        skillList.id = `skills-${harness.id}`
-        if (harness.skills.length) {
-          harness.skills.forEach(skill => {
-            const row = el('div', 'setting-row harness-skill-row')
-            const name = el('div', 'harness-skill-name')
-            name.title = displayHarnessPath(skill.path)
-            name.appendChild(html('span', '', icon('fileText', 15)))
-            const nameText = el('div')
-            nameText.appendChild(el('span', '', skill.name))
-            if (skill.id !== skill.name) nameText.appendChild(el('small', '', skill.id))
-            if (!skill.available) nameText.appendChild(el('small', 'harness-broken', '链接已失效'))
-            name.appendChild(nameText)
-            row.appendChild(name)
-            const skillActionsNode = skillActions(harness.id, 1, skill.id, skill.available)
-            if (skillActionsNode) row.appendChild(skillActionsNode)
-            skillList.appendChild(row)
-          })
-        } else {
-          skillList.appendChild(el('p', 'harness-empty', harness.error ? '读取失败，请检查目录权限。' : skillsBusy ? '正在读取技能…' : '暂无技能'))
-        }
-        list.appendChild(skillList)
-      }
-      section.appendChild(list)
-      if (harness.error) {
-        const error = el('p', 'field-error detection-error', harness.error)
-        error.setAttribute('role', 'alert')
-        section.appendChild(error)
-      }
-      skillsContent.appendChild(section)
-    })
-    container.appendChild(skillsContent)
 
     renderModelsSection(container)
     renderMcpsSection(container)
@@ -949,13 +818,11 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
   }
 
   function setInitialCollapse(harnessSettings) {
-    state.skillsOpen = !harnessSettings.skillsCollapsed
     state.modelsSectionOpen = !harnessSettings.modelsCollapsed
     state.mcpsSectionOpen = !harnessSettings.mcpsCollapsed
   }
 
   function setCollapsed(harnessSettings) {
-    state.skillsOpen = !harnessSettings.skillsCollapsed
     state.modelsSectionOpen = !harnessSettings.modelsCollapsed
     state.mcpsSectionOpen = !harnessSettings.mcpsCollapsed
     render()

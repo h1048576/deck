@@ -99,7 +99,6 @@ type AppearanceSettings struct {
 
 // HarnessSettings stores collapse state of the Harness sections.
 type HarnessSettings struct {
-	SkillsCollapsed bool `json:"skillsCollapsed"`
 	ModelsCollapsed bool `json:"modelsCollapsed"`
 	McpsCollapsed   bool `json:"mcpsCollapsed"`
 }
@@ -233,7 +232,7 @@ func ValidTerminalSettingsPath(path string) bool {
 
 // DefaultHarnessSettings mirrors DEFAULT_HARNESS_SETTINGS.
 func DefaultHarnessSettings() HarnessSettings {
-	return HarnessSettings{SkillsCollapsed: true, ModelsCollapsed: true, McpsCollapsed: true}
+	return HarnessSettings{ModelsCollapsed: true, McpsCollapsed: true}
 }
 
 // DefaultAppearance mirrors DEFAULT_APPEARANCE.
@@ -818,7 +817,6 @@ func ParseHarnessSettings(input map[string]any) (HarnessSettings, error) {
 	}
 	value := DefaultHarnessSettings()
 	for key, target := range map[string]*bool{
-		"skillsCollapsed": &value.SkillsCollapsed,
 		"modelsCollapsed": &value.ModelsCollapsed,
 		"mcpsCollapsed":   &value.McpsCollapsed,
 	} {

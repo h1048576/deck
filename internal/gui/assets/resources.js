@@ -66,18 +66,10 @@ export { messageOf } from './api.js'
 
 import { api, messageOf } from './api.js'
 
-export const emptyHarnesses = [
-  { id: 'claude', name: 'Claude', directory: '.claude' },
-  { id: 'agents', name: 'Agents', directory: '.agents' },
-  { id: 'droid', name: 'Droid', directory: '.factory' },
-  { id: 'codex', name: 'Codex', directory: '.codex' },
-].map(harness => ({ id: harness.id, name: harness.name, path: `~/${harness.directory}`, skillsPath: `~/${harness.directory}/skills`, exists: false, skills: [] }))
-
 export const agentsResource = createInventoryResource(
-  { agentsSource: { path: '~/.claude/CLAUDE.md', exists: false }, harnesses: emptyHarnesses },
-  () => api('harness/inventory?skills=0'),
+  { agentsSource: { path: '~/.claude/CLAUDE.md', exists: false } },
+  () => api('harness/inventory'),
 )
-export const skillsResource = createInventoryResource(emptyHarnesses, () => api('harness/skills'))
 export const modelsResource = createInventoryResource({ sources: [] }, () => api('models/inventory'))
 export const mcpsResource = createInventoryResource({ sources: [] }, () => api('mcps/inventory'))
 

@@ -199,7 +199,6 @@ func decodePreferences(data map[string]any) (Preferences, error) {
 		harnessMap, _ := rawHarness.(map[string]any)
 		merged := map[string]any{}
 		base := DefaultHarnessSettings()
-		merged["skillsCollapsed"] = base.SkillsCollapsed
 		merged["modelsCollapsed"] = base.ModelsCollapsed
 		merged["mcpsCollapsed"] = base.McpsCollapsed
 		for key, val := range harnessMap {
