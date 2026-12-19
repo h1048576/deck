@@ -123,9 +123,11 @@
     )).join('\n');
     for (const style of roots.values()) if (style.textContent !== css) style.textContent = css;
   };
-  const cleanup = () => {
-    for (const element of marked) if (!element.isConnected) { element.removeAttribute(marker); marked.delete(element); }
-    for (const element of sidebarMarked) if (!element.isConnected) { element.removeAttribute(sidebarMarker); sidebarMarked.delete(element); }
+  const cleanup = removed => {
+    for (const element of removed) {
+      if (marked.delete(element)) element.removeAttribute(marker);
+      if (sidebarMarked.delete(element)) element.removeAttribute(sidebarMarker);
+    }
     for (const [root, style] of roots) if (root !== document && !root.host.isConnected) { style.remove(); roots.delete(root); }
   };
   ensureStyle(document);

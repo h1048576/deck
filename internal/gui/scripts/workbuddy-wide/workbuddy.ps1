@@ -21,7 +21,8 @@
 
     [switch]$Normal,
     [switch]$Background,
-    [string]$LogPath
+    [string]$LogPath,
+    [switch]$LaunchOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,17 +85,13 @@ function Get-WorkBuddyApplication {
     }
 
     $candidates = New-Object 'System.Collections.Generic.List[string]'
-    $processes = @(Get-CimInstance Win32_Process -Filter "Name = 'WorkBuddy.exe'" -ErrorAction SilentlyContinue)
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'installation-discovery.ps1')
+    $processes = @(Get-DeckProcessCandidates 'WorkBuddy.exe')
     foreach ($process in $processes) {
         if ($process.ExecutablePath) { $candidates.Add($process.ExecutablePath) }
     }
 
-    $uninstallRoots = @(
-        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    )
-    $entries = @(Get-ItemProperty -Path $uninstallRoots -ErrorAction SilentlyContinue | Where-Object {
+    $entries = @(Get-DeckInstallEntries | Where-Object {
         "$($_.DisplayName)" -match '(?i)^WorkBuddy(?:\s|$)'
     })
     foreach ($entry in $entries) {
@@ -414,6 +411,7 @@ try {
         throw "WorkBuddy 未在 http://127.0.0.1:$Port 提供主页面 CDP target。请确认旧实例已退出后重试。"
     }
 
+    if ($LaunchOnly) { Stop-RunTranscript; exit 0 }
     Inject-WorkBuddyUi $targets $Width $MaxWidth $FontFamily $FontSize $FontWeight
     Write-Step "注入成功：聊天对话区宽度 $Width、最大宽度 $MaxWidth，字体 $FontFamily，字号 ${FontSize}px，字重 $FontWeight。"
     Stop-RunTranscript

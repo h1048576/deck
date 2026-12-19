@@ -173,81 +173,55 @@ func (rt *applicationRuntime) scriptFile(id string) string {
 	return filepath.Join(rt.scriptsDir, id+"-wide", id+".ps1")
 }
 
-func (rt *applicationRuntime) resolveApplication(id string, path string) (*installation, error) {
-	if id == settings.Droid {
-		return rt.detectDroid(path)
-	}
-	name := settings.Applications[id].Name
-	if isWindowsRuntime() {
-		command := "& " + psQuote(rt.scriptFile(id)) + " -DetectOnly"
-		if path != "" {
-			command += " -ExecutablePath " + psQuote(path)
-		}
-		stdout, _, failure := psExec(command, 20*time.Second)
-		if failure != nil {
-			if path != "" {
-				return nil, fmt.Errorf("无法识别指定路径，请选择 %s 的可执行文件。", name)
-			}
-			if failure.code == "ENOENT" {
-				return nil, fmt.Errorf("系统 PowerShell 不可用。")
-			}
-			return nil, nil
-		}
-		var data struct {
-			ApplicationName string `json:"ApplicationName"`
-			Executable      string `json:"Executable"`
-			Version         string `json:"Version"`
-		}
-		if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &data); err != nil || data.Executable == "" {
-			if path != "" {
-				return nil, fmt.Errorf("无法识别指定路径，请选择 %s 的可执行文件。", name)
-			}
-			return nil, nil
-		}
-		appName := data.ApplicationName
-		if appName == "" {
-			appName = name
-		}
-		version := data.Version
-		if version == "" {
-			version = "未知版本"
-		}
-		return &installation{Name: appName, Path: data.Executable, Version: version}, nil
-	}
-	return nil, fmt.Errorf("当前操作系统暂不支持检测应用。")
+type detectedApplication struct {
+	ApplicationName string
+	Executable      string
+	Version         string
 }
 
-// DetectDroid detects the Droid / Factory desktop app.
-func (rt *applicationRuntime) detectDroid(customPath string) (*installation, error) {
-	if isWindowsRuntime() {
-		command := "& " + psQuote(filepath.Join(rt.scriptsDir, "droid-wide", "droid.ps1")) + " -DetectOnly"
-		if customPath != "" {
-			command += " -ExecutablePath " + psQuote(customPath)
-		}
-		stdout, _, failure := psExec(command, 20*time.Second)
-		if failure != nil {
-			if customPath != "" {
-				return nil, fmt.Errorf("无法识别指定路径，请选择 Droid/Factory 桌面应用的可执行文件。")
-			}
-			if failure.code == "ENOENT" {
-				return nil, fmt.Errorf("系统 PowerShell 不可用，无法检测 Droid。")
-			}
+func (data detectedApplication) installation(id, path string) (*installation, error) {
+	name := settings.Applications[id].Name
+	if data.Executable == "" {
+		if path == "" {
 			return nil, nil
 		}
-		var data struct {
-			ApplicationName string `json:"ApplicationName"`
-			Executable      string `json:"Executable"`
-			Version         string `json:"Version"`
+		if id == settings.Droid {
+			return nil, fmt.Errorf("无法识别指定路径，请选择 Droid/Factory 桌面应用的可执行文件。")
 		}
-		if err := json.Unmarshal([]byte(strings.TrimSpace(stdout)), &data); err != nil || data.Executable == "" {
-			if customPath != "" {
-				return nil, fmt.Errorf("无法识别指定路径，请选择 Droid/Factory 桌面应用的可执行文件。")
-			}
-			return nil, nil
-		}
-		return &installation{Name: data.ApplicationName, Path: data.Executable, Version: data.Version}, nil
+		return nil, fmt.Errorf("无法识别指定路径，请选择 %s 的可执行文件。", name)
 	}
-	return nil, fmt.Errorf("当前操作系统暂不支持检测应用。")
+	if id != settings.Droid {
+		if data.ApplicationName == "" {
+			data.ApplicationName = name
+		}
+		if data.Version == "" {
+			data.Version = "未知版本"
+		}
+	}
+	return &installation{Name: data.ApplicationName, Path: data.Executable, Version: data.Version}, nil
+}
+
+func (rt *applicationRuntime) resolveApplication(id string, path string) (*installation, error) {
+	if !isWindowsRuntime() {
+		return nil, fmt.Errorf("当前操作系统暂不支持检测应用。")
+	}
+	command := "& " + psQuote(rt.scriptFile(id)) + " -DetectOnly"
+	if path != "" {
+		command += " -ExecutablePath " + psQuote(path)
+	}
+	stdout, _, failure := psExec(command, 20*time.Second)
+	var data detectedApplication
+	if failure == nil {
+		if json.Unmarshal([]byte(stdout), &data) != nil {
+			data = detectedApplication{}
+		}
+	} else if path == "" && failure.code == "ENOENT" {
+		if id == settings.Droid {
+			return nil, fmt.Errorf("系统 PowerShell 不可用，无法检测 Droid。")
+		}
+		return nil, fmt.Errorf("系统 PowerShell 不可用。")
+	}
+	return data.installation(id, path)
 }
 
 // IsApplicationRunning checks whether the app currently runs.
@@ -431,7 +405,7 @@ func (rt *applicationRuntime) runWindows(id string, action string, s settings.Dr
 	}
 	if action == "normal" {
 		args = append(args, "-Normal")
-	} else if id == settings.Zcode || id == settings.Paseo {
+	} else if id == settings.Zcode || id == settings.Paseo || id == settings.Codex || id == settings.Workbuddy {
 		args = append(args, "-LaunchOnly")
 	}
 	port, err := rt.executeScript(strings.Join(args, " "), capability.Name, report, onStage)

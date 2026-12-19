@@ -117,7 +117,14 @@
     setTimeout(scan, 150);
   }
 
-  const observer = new MutationObserver(schedule);
+  const controls = triggerSelector + ', [data-testid="v4-model-config"]';
+  const hasControl = node => node.nodeType === 1 && (node.matches(controls) || node.querySelector(controls));
+  const observer = new MutationObserver(records => {
+    if (busy || scheduled) return;
+    if (records.some(record => record.attributeName === 'data-session-id' ||
+        record.target.matches?.(controls) || Array.prototype.some.call(record.addedNodes, hasControl) ||
+        Array.prototype.some.call(record.removedNodes, hasControl))) schedule();
+  });
   observer.observe(document.documentElement, {
     childList: true, subtree: true,
     attributeFilter: ['data-session-id', 'data-mode', 'disabled']

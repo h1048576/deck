@@ -41,8 +41,9 @@ export function createUsagePage() {
     const loading = sources.some(source => source.loading)
     refreshAllButton.disabled = loading
     refreshAllButton.innerHTML = `${icon('refreshCw', 15, 2, loading ? 'spin' : '')}<span>${loading ? '刷新中…' : '刷新全部'}</span>`
-    node.replaceChildren()
     for (const source of sources) {
+      if (source.section && !source.dirty) continue
+      source.dirty = false
       const section = el('section', 'settings-group')
       section.setAttribute('aria-label', `${source.name} 用量`)
       section.setAttribute('aria-busy', String(source.loading))
@@ -75,7 +76,9 @@ export function createUsagePage() {
         if (!source.data.items?.length) list.appendChild(el('p', 'harness-empty', '暂无用量数据'))
       }
       section.appendChild(list)
-      node.appendChild(section)
+      if (source.section) source.section.replaceWith(section)
+      else node.appendChild(section)
+      source.section = section
     }
   }
 
@@ -87,6 +90,7 @@ export function createUsagePage() {
 
   async function load(source) {
     if (source.loading) return
+    source.dirty = true
     source.loading = true
     scheduleRender()
     try {
@@ -96,6 +100,7 @@ export function createUsagePage() {
     } catch (error) {
       source.error = messageOf(error)
     } finally {
+      source.dirty = true
       source.loading = false
       scheduleRender()
     }

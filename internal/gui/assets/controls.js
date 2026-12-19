@@ -150,7 +150,7 @@ function useDropdown(options, value, disabled, onChange) {
       const check = html('span', 'dropdown-option-check', option.value === state.value ? icon('check', 16) : '')
       check.setAttribute('aria-hidden', 'true')
       item.appendChild(check)
-      item.addEventListener('pointermove', () => { if (!option.disabled) { state.active = index; updateActive() } })
+      item.addEventListener('pointermove', () => { if (!option.disabled && state.active !== index) { state.active = index; updateActive() } })
       item.addEventListener('pointerdown', event => event.preventDefault())
       item.addEventListener('click', () => choose(index))
       state.menu.appendChild(item)
@@ -160,10 +160,13 @@ function useDropdown(options, value, disabled, onChange) {
 
   function updateActive() {
     if (!state.menu) return
-    Array.from(state.menu.children).forEach((child, index) => {
-      child.classList.toggle('active', index === state.active)
-      if (index === state.active) child.scrollIntoView({ block: 'nearest' })
-    })
+    const previous = state.menu.querySelector('.active')
+    const current = state.menu.children[state.active]
+    if (previous !== current) {
+      previous?.classList.remove('active')
+      current?.classList.add('active')
+    }
+    current?.scrollIntoView({ block: 'nearest' })
   }
 
   function close() {

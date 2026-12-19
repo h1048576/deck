@@ -20,7 +20,8 @@
     [ValidateRange(1024, 65535)]
     [int]$Port = 9335,
 
-    [switch]$Normal
+    [switch]$Normal,
+    [switch]$LaunchOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -280,79 +281,9 @@ body * {
     $nativeStyleSamplerSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../native-style-sampler.js') -Raw
     $remainingUsageSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'remaining-usage.js') -Raw
     $currentProjectSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'current-project.js') -Raw
+    $summaryGuard = if ($PreventSummary) { Get-Content -LiteralPath (Join-Path $PSScriptRoot 'summary-guard.js') -Encoding UTF8 -Raw }
     $script = @"
 (() => {
-  const installSummaryAutoOpenGuard = () => {
-    const guardKey = '__codexWideSummaryAutoOpenGuard';
-    if (window[guardKey]) {
-      window[guardKey].scan();
-      return;
-    }
-
-    const openStates = new WeakMap();
-    const manualIntents = new WeakMap();
-    let scanScheduled = false;
-
-    const isSummaryToggle = (element) => {
-      if (!(element instanceof HTMLButtonElement)) return false;
-      if (!element.hasAttribute('aria-pressed')) return false;
-      const label = [
-        element.getAttribute('aria-label'),
-        element.getAttribute('title'),
-      ].filter(Boolean).join(' ');
-      return /摘要|summary/i.test(label);
-    };
-
-    const scan = () => {
-      scanScheduled = false;
-      document.querySelectorAll('button[aria-pressed]').forEach((button) => {
-        if (!isSummaryToggle(button)) return;
-
-        const isOpen = button.getAttribute('aria-pressed') === 'true';
-        const wasOpen = openStates.get(button) === true;
-        if (isOpen && !wasOpen) {
-          const intentTime = manualIntents.get(button);
-          const openedManually = typeof intentTime === 'number' &&
-            performance.now() - intentTime < 1500;
-
-          openStates.set(button, true);
-          manualIntents.delete(button);
-          if (!openedManually) button.click();
-          return;
-        }
-
-        openStates.set(button, isOpen);
-        if (!isOpen) manualIntents.delete(button);
-      });
-    };
-
-    const scheduleScan = () => {
-      if (scanScheduled) return;
-      scanScheduled = true;
-      window.queueMicrotask(scan);
-    };
-
-    document.addEventListener('click', (event) => {
-      if (!event.isTrusted || !(event.target instanceof Element)) return;
-      const button = event.target.closest('button[aria-pressed]');
-      if (!isSummaryToggle(button)) return;
-      if (button.getAttribute('aria-pressed') !== 'true') {
-        manualIntents.set(button, performance.now());
-      }
-    }, true);
-
-    const observer = new MutationObserver(scheduleScan);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['aria-label', 'aria-pressed', 'title'],
-      childList: true,
-      subtree: true,
-    });
-
-    window[guardKey] = { observer, scan: scheduleScan };
-    scheduleScan();
-  };
-
   const apply = () => {
     const id = 'codex-wide-width-override';
     if (window.frameElement?.id === 'deck-native-style-sampler') return true;
@@ -368,7 +299,7 @@ body * {
     $currentProjectSource
     $nativeStyleSamplerSource
     $lineHeightSource
-    if ($PreventSummary) installSummaryAutoOpenGuard();
+    $summaryGuard
     return true;
   };
   if (document.head || document.documentElement) return apply();
@@ -444,6 +375,8 @@ try {
         throw "Codex 已启动，但 http://127.0.0.1:$Port 没有可用的 CDP page target。"
     }
 
+    # Deck 在主页面就绪后使用持久连接注入，保留上面的商店启动回退。
+    if ($LaunchOnly) { exit 0 }
     Inject-WideUi $targets $Width $FontFamily $FontSize $FontWeight
     Write-Step "注入成功：对话区宽度已设为 $Width，字体 $FontFamily，字号 ${FontSize}px，字重 $FontWeight，并已阻止摘要面板自动弹出。"
     Write-Step '以后用 wide.sh 启动即可；要恢复默认宽度和字体，运行 normal.sh。'

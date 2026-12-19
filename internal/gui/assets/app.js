@@ -206,13 +206,14 @@ function renderBrandBar() {
   toggle.setAttribute('aria-label', state.collapsed ? '展开菜单' : '收起菜单')
   toggle.setAttribute('aria-expanded', state.collapsed ? 'false' : 'true')
   toggle.innerHTML = icon('panelLeft', 18, 1.6)
-  toggle.addEventListener('click', () => { state.collapsed = !state.collapsed; renderShell() })
+  toggle.addEventListener('click', () => { state.collapsed = !state.collapsed; renderNavigation() })
   bar.appendChild(toggle)
 }
 
 function globalMenuItem(id, label, iconName) {
   const selected = state.active === id
   const item = el('button', `feature-item ${selected ? 'selected' : ''}`)
+  item.dataset.page = id
   item.setAttribute('aria-label', label)
   if (selected) item.setAttribute('aria-current', 'page')
   item.title = label
@@ -264,6 +265,7 @@ function renderMenus() {
   shell.sidebarBottom.textContent = ''
   const settingsItem = el('button', `feature-item own-settings ${state.active === 'settings' ? 'selected' : ''}`)
   if (state.active === 'settings') settingsItem.setAttribute('aria-current', 'page')
+  settingsItem.dataset.page = 'settings'
   settingsItem.title = '设置 · Ctrl+,'
   settingsItem.innerHTML = icon('settings2', 18, 1.6)
   if (!state.collapsed) settingsItem.appendChild(el('span', '', '设置'))
@@ -332,16 +334,29 @@ function pageIconName() {
   return null
 }
 
-function renderShell() {
+let menuOrderRendered
+function renderNavigation() {
   shell.appShell.classList.toggle('sidebar-collapsed', state.collapsed)
   renderBrandBar()
   renderMenus()
-  renderTitlebar()
-  renderPageHeader()
+  menuOrderRendered = state.menuOrder
 }
 
-function renderPageHeader() {
-  // 页头位于 page-container 顶部，随页面一起渲染。
+function renderShell() {
+  // 顺序调整时总是创建新数组，普通页面切换只需移动选中标记。
+  if (menuOrderRendered !== state.menuOrder) renderNavigation()
+  else {
+    const previous = shell.appShell.querySelector('.feature-item[aria-current="page"]')
+    const next = shell.appShell.querySelector(`[data-page="${state.active}"], [data-feature-id="${state.active}"]`)
+    if (previous !== next) {
+      previous?.classList.remove('selected')
+      previous?.removeAttribute('aria-current')
+      next?.classList.add('selected')
+      next?.setAttribute('aria-current', 'page')
+    }
+  }
+  if (!shell.titlebar.childElementCount) renderTitlebar()
+  else shell.titlebar.querySelector('.breadcrumb').lastElementChild.textContent = pageTitle()
   renderPage()
 }
 
@@ -459,6 +474,7 @@ function renderStartPage() {
   const list = el('div', 'settings-list')
   const disabled = !state.desktop || !!state.busy || !state.ready || !!state.bootError
 
+  const selectedButtons = []
   ;(['start', 'restart', 'exit']).forEach(action => {
     const label = BATCH_ACTION_LABELS[action]
     const actionIcon = action === 'start' ? 'play' : action === 'restart' ? 'refreshCw' : 'logOut'
@@ -471,6 +487,7 @@ function renderStartPage() {
     const selectedButton = el('button', 'button primary global-action-button')
     selectedButton.innerHTML = `${runningSelected ? icon('refreshCw', 15, 2, 'spin') : icon(actionIcon, 15)}<span>${runningSelected ? `${label}中…` : '选中'}</span>`
     selectedButton.setAttribute('aria-label', `${label}选中的 harness`)
+    selectedButtons.push(selectedButton)
     selectedButton.disabled = disabled || !state.selectedApplications.length
     selectedButton.addEventListener('click', () => { void runAll(action, [...state.selectedApplications]) })
     const allButton = el('button', 'button primary global-action-button')
@@ -498,7 +515,7 @@ function renderStartPage() {
     checkbox.addEventListener('change', () => {
       if (checkbox.checked) state.selectedApplications = [...state.selectedApplications, id]
       else state.selectedApplications = state.selectedApplications.filter(item => item !== id)
-      renderPage()
+      for (const button of selectedButtons) button.disabled = disabled || !state.selectedApplications.length
     })
     label.appendChild(checkbox)
     label.appendChild(appIconNode(id, 16))
@@ -610,7 +627,10 @@ function renderApplicationPage(id) {
     const candidate = { ...state.applications[id], [key]: value }
     state.applications[id] = candidate
     if (Object.keys(settingsErrors(candidate)).length === 0) {
-      persist(id, () => api('save', { featureId: id, settings: candidate }))
+      // 这些输入框已经显示最新值。仅在需要更新校验或保存错误时替换页面。
+      const inline = ['fontFamily', 'fontSize', 'fontWeight', 'boldFontWeight', 'backgroundColor',
+        'foregroundColor', 'lineHeightPercent', 'chatHeight', 'port'].includes(key)
+      persist(id, () => api('save', { featureId: id, settings: candidate }), !inline || Object.keys(errors).length > 0)
     }
   }
 
@@ -988,7 +1008,11 @@ function renderTerminalSection() {
   disclosure.setAttribute('aria-controls', 'terminal-configs')
   disclosure.appendChild(html('span', '', icon('chevronDown', 16, 2, expanded ? 'open' : '')))
   disclosure.appendChild(el('span', '', '字体'))
-  disclosure.addEventListener('click', () => { state.terminalExpanded = !state.terminalExpanded; renderPage() })
+  disclosure.addEventListener('click', () => {
+    state.terminalExpanded = !state.terminalExpanded
+    renderPage()
+    if (state.terminalExpanded) void refreshTerminalConfigs()
+  })
   label.appendChild(disclosure)
   fontRow.firstChild.replaceWith(label)
   list.appendChild(fontRow)
@@ -1041,12 +1065,13 @@ function renderTerminalSection() {
 }
 
 function refreshTerminalConfigs() {
+  if (!state.terminalExpanded) return
   return api('terminal').then(data => {
     state.terminalConfigs = data.configs
     state.terminalConfigsError = ''
   }).catch(error => {
     state.terminalConfigsError = messageOf(error)
-  }).finally(() => { if (state.active === 'settings') schedulePage() })
+  }).finally(() => { if (state.active === 'settings' && state.terminalExpanded) schedulePage() })
 }
 
 let terminalTimer = null
@@ -1133,13 +1158,17 @@ function updateTerminalWindowSize(value) {
 // ---- 持久化 ----
 const pending = new Set()
 const saveRevisions = {}
+const pendingRedraw = new Set()
 const saveErrorsRef = { current: {} }
 
-function persist(domain, task) {
+function persist(domain, task, redraw = true) {
   saveRevisions[domain] = (saveRevisions[domain] ?? 0) + 1
   const revision = saveRevisions[domain]
+  // 同一应用较晚的输入保存不能吞掉之前开关、单位等控件要求的重绘。
+  if (redraw) pendingRedraw.add(domain)
   const promise = task().then(() => {
     if (revision !== saveRevisions[domain]) return
+    if (!pendingRedraw.delete(domain) && !state.configWarning && !saveErrorsRef.current[domain]) return
     const next = { ...saveErrorsRef.current }
     delete next[domain]
     saveErrorsRef.current = next
@@ -1148,6 +1177,7 @@ function persist(domain, task) {
     schedulePage()
   }).catch(error => {
     if (revision !== saveRevisions[domain]) return
+    pendingRedraw.delete(domain)
     saveErrorsRef.current = { ...saveErrorsRef.current, [domain]: messageOf(error) }
     state.saveErrors = saveErrorsRef.current
     schedulePage()
@@ -1238,21 +1268,25 @@ function moveMenuDrag(event) {
     menuDrag.blockClick = true
     menuDrag.dragging = drag.id
   }
-  const preview = shell.overlays.querySelector('.menu-drag-preview')
-  const node = preview ?? el('div', 'feature-item menu-drag-preview')
-  if (!preview) {
-    node.setAttribute('aria-hidden', 'true')
-    shell.overlays.appendChild(node)
-  }
-  node.style.left = (drag.left + event.clientX - drag.startX) + 'px'
-  node.style.top = (drag.top + event.clientY - drag.startY) + 'px'
-  node.style.width = drag.width + 'px'
-  node.textContent = ''
-  node.appendChild(appIconNode(drag.id, 20))
-  if (!state.collapsed) node.appendChild(el('span', '', featureOf(drag.id).name))
   const target = menuTargetAt(event.clientX, event.clientY)
-  menuDrag.dropTarget = target?.id === drag.id ? null : target
-  renderMenuDragState()
+  if (!menuDrag.preview) {
+    const node = el('div', 'feature-item menu-drag-preview')
+    node.setAttribute('aria-hidden', 'true')
+    node.style.left = drag.left + 'px'
+    node.style.top = drag.top + 'px'
+    node.style.width = drag.width + 'px'
+    node.appendChild(appIconNode(drag.id, 20))
+    if (!state.collapsed) node.appendChild(el('span', '', featureOf(drag.id).name))
+    shell.overlays.appendChild(node)
+    menuDrag.preview = node
+    renderMenuDragState()
+  }
+  menuDrag.preview.style.transform = `translate(${event.clientX - drag.startX}px, ${event.clientY - drag.startY}px)`
+  const next = target?.id === drag.id ? null : target
+  if (next?.id !== menuDrag.dropTarget?.id || next?.after !== menuDrag.dropTarget?.after) {
+    menuDrag.dropTarget = next
+    renderMenuDragState()
+  }
 }
 
 function dropMenuDrag(event) {
@@ -1283,8 +1317,8 @@ function endMenuDrag() {
   menuDrag.dropTarget = null
   const source = shell.menuApps.querySelector(`[data-feature-id="${drag.id}"]`)
   if (source?.hasPointerCapture(drag.pointerId)) source.releasePointerCapture(drag.pointerId)
-  const preview = shell.overlays.querySelector('.menu-drag-preview')
-  if (preview) preview.remove()
+  menuDrag.preview?.remove()
+  menuDrag.preview = null
   renderMenuDragState()
 }
 

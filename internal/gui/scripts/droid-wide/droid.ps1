@@ -34,7 +34,8 @@
 
     [string]$ExecutablePath,
 
-    [switch]$DetectOnly
+    [switch]$DetectOnly,
+    [switch]$LaunchOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -124,15 +125,11 @@ function Get-DroidApplication {
         }
         $executableCandidates.Add([IO.Path]::GetFullPath($ExecutablePath))
     }
-    $uninstallRoots = @(
-        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    )
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'installation-discovery.ps1')
 
-    $uninstallEntries = @(Get-ItemProperty -Path $uninstallRoots -ErrorAction SilentlyContinue | Where-Object {
-        "$($_.DisplayName)" -match '(?i)^(?:Droid|Factory)(?:\s|$)'
-    })
+    $uninstallEntries = if (-not $ExecutablePath) {
+        Get-DeckInstallEntries | Where-Object { "$($_.DisplayName)" -match '^(?:Droid|Factory)(?:\s|$)' }
+    }
     foreach ($entry in $uninstallEntries) {
         $displayIcon = "$($entry.DisplayIcon)".Trim()
         if ($displayIcon -match '^"([^"]+\.exe)"') {
@@ -580,9 +577,12 @@ try {
         throw "$($droid.ApplicationName) 未在 http://127.0.0.1:$Port 提供可用的 CDP page target。请关闭由其他安装目录或开发环境启动的 Droid/Factory 后重试。"
     }
 
-    Inject-DroidUi $targets $Width $MaxWidth $ChatHeight $FontFamily $FontSize $FontWeight $HideLocalMerge $HideGitDiff
+    if (-not $LaunchOnly) {
+        Inject-DroidUi $targets $Width $MaxWidth $ChatHeight $FontFamily $FontSize $FontWeight $HideLocalMerge $HideGitDiff
+    }
     Write-Step '正在最大化主窗口…'
     Set-DroidWindowMaximized $droid
+    if ($LaunchOnly) { Stop-RunTranscript; exit 0 }
     Write-Step "注入成功：内容区宽度 $Width、最大宽度 $MaxWidth，聊天框高度 $ChatHeight，字体 $FontFamily，字号 ${FontSize}px，字重 $FontWeight。"
     Write-Step '以后用 wide.sh 启动即可；要恢复默认界面，运行 normal.sh。'
     Start-Sleep -Seconds 1

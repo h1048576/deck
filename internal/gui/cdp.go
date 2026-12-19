@@ -36,8 +36,10 @@ type cdpMessage struct {
 	} `json:"error,omitempty"`
 }
 
-type cdpPending struct {
-	reply chan cdpMessage
+type cdpCommand struct {
+	ID     int    `json:"id"`
+	Method string `json:"method"`
+	Params any    `json:"params"`
 }
 
 // cdpConn is a single WebSocket debugging session.
@@ -46,7 +48,7 @@ type cdpConn struct {
 	conn      *websocket.Conn
 	mu        sync.Mutex
 	nextID    int
-	pending   map[int]*cdpPending
+	pending   map[int]chan cdpMessage
 	listeners map[string]func()
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -75,7 +77,7 @@ func newCdpConn(targetURL string) (*cdpConn, error) {
 	session := &cdpConn{
 		url:       targetURL,
 		conn:      conn,
-		pending:   map[int]*cdpPending{},
+		pending:   map[int]chan cdpMessage{},
 		listeners: map[string]func(){},
 		closed:    make(chan struct{}),
 		ctx:       ctx,
@@ -111,7 +113,7 @@ func (c *cdpConn) readLoop() {
 		delete(c.pending, message.ID)
 		c.mu.Unlock()
 		if entry != nil {
-			entry.reply <- message
+			entry <- message
 		}
 	}
 }
@@ -120,7 +122,7 @@ func (c *cdpConn) fail(err error) {
 	c.mu.Lock()
 	for id, entry := range c.pending {
 		select {
-		case entry.reply <- cdpMessage{Error: &struct {
+		case entry <- cdpMessage{Error: &struct {
 			Message string `json:"message"`
 		}{Message: err.Error()}}:
 		default:
@@ -140,14 +142,14 @@ func (c *cdpConn) close() {
 }
 
 // command sends a CDP command with the 5s timeout the launcher uses.
-func (c *cdpConn) command(method string, params map[string]any) (json.RawMessage, error) {
+func (c *cdpConn) command(method string, params any) (json.RawMessage, error) {
 	c.mu.Lock()
 	c.nextID++
 	id := c.nextID
-	entry := &cdpPending{reply: make(chan cdpMessage, 1)}
+	entry := make(chan cdpMessage, 1)
 	c.pending[id] = entry
 	c.mu.Unlock()
-	payload, err := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+	payload, err := json.Marshal(cdpCommand{ID: id, Method: method, Params: params})
 	if err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
@@ -165,7 +167,7 @@ func (c *cdpConn) command(method string, params map[string]any) (json.RawMessage
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	select {
-	case message := <-entry.reply:
+	case message := <-entry:
 		if message.Error != nil {
 			return nil, fmt.Errorf("%s", message.Error.Message)
 		}
@@ -197,7 +199,10 @@ func (c *cdpConn) isConnected() bool {
 
 // evaluate runs an expression and returns the Runtime.evaluate result.
 func (c *cdpConn) evaluate(expression string) (json.RawMessage, json.RawMessage, error) {
-	result, err := c.command("Runtime.evaluate", map[string]any{"expression": expression, "returnByValue": true})
+	result, err := c.command("Runtime.evaluate", struct {
+		Expression    string `json:"expression"`
+		ReturnByValue bool   `json:"returnByValue"`
+	}{expression, true})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -26,15 +26,11 @@ function Get-DshApplication {
         if ($file.PSIsContainer -or $file.Name -ne 'DeepSeek Harness.exe') { throw '请选择官方 DeepSeek Harness 桌面应用的可执行文件。' }
     } else {
         $candidates = New-Object 'System.Collections.Generic.List[string]'
-        foreach ($processInfo in @(Get-CimInstance Win32_Process -Filter "Name = 'DeepSeek Harness.exe'" -ErrorAction SilentlyContinue)) {
+        . (Join-Path (Split-Path -Parent $PSScriptRoot) 'installation-discovery.ps1')
+        foreach ($processInfo in @(Get-DeckProcessCandidates 'DeepSeek Harness.exe')) {
             if ($processInfo.ExecutablePath) { $candidates.Add($processInfo.ExecutablePath) }
         }
-        $uninstallRoots = @(
-            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-        )
-        foreach ($entry in @(Get-ItemProperty -Path $uninstallRoots -ErrorAction SilentlyContinue | Where-Object { "$($_.DisplayName)" -match '(?i)^DeepSeek Harness(?:\s|$)' })) {
+        foreach ($entry in @(Get-DeckInstallEntries | Where-Object { "$($_.DisplayName)" -match '(?i)^DeepSeek Harness(?:\s|$)' })) {
             $displayIcon = "$($entry.DisplayIcon)".Trim()
             if ($displayIcon -match '^"([^"]+\.exe)"') { $candidates.Add($matches[1]) }
             elseif ($displayIcon -match '^(.+?\.exe)(?:,\d+)?$') { $candidates.Add($matches[1]) }

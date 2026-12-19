@@ -52,8 +52,8 @@
   const watcher = window.__deckNativeStyles.watch({
     relevantProperty: name => /^(color|background)/.test(name) ||
       /^--.*(?:color|background|foreground|surface|text|ink|label|fill|bg-)/.test(name),
-    cleanup() {
-      for (const element of marked) if (!element.isConnected) { element.removeAttribute(marker); marked.delete(element); }
+    cleanup(removed) {
+      for (const element of removed) if (marked.delete(element)) element.removeAttribute(marker);
     },
     measure(elements, nativeStyle, stats) {
       const body = nativeStyle(document.body);

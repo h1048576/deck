@@ -17,13 +17,12 @@ function Get-AntigravityApplication {
             foreach ($root in @("$env:LOCALAPPDATA/Programs", $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
                 if ($root) { Join-Path $root 'antigravity/Antigravity.exe' }
             }
-            Get-CimInstance Win32_Process -Filter "Name = 'Antigravity.exe'" -ErrorAction SilentlyContinue |
+            . (Join-Path (Split-Path -Parent $PSScriptRoot) 'installation-discovery.ps1')
+            Get-DeckProcessCandidates 'Antigravity.exe' |
                 Select-Object -ExpandProperty ExecutablePath
-            foreach ($key in @('HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*', 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*', 'HKLM:/Software/WOW6432Node/Microsoft/Windows/CurrentVersion/Uninstall/*')) {
-                Get-ItemProperty -Path $key -ErrorAction SilentlyContinue |
-                    Where-Object { $_.DisplayName -eq 'Antigravity' -and $_.InstallLocation } |
-                    ForEach-Object { Join-Path $_.InstallLocation 'Antigravity.exe' }
-            }
+            Get-DeckInstallEntries |
+                Where-Object { $_.DisplayName -eq 'Antigravity' -and $_.InstallLocation } |
+                ForEach-Object { Join-Path $_.InstallLocation 'Antigravity.exe' }
         )
     }
     foreach ($candidate in $candidates) {

@@ -1,7 +1,7 @@
 (() => {
   const key = '__deckDshReasoningEffort';
   const configuredEffort = __DECK_DEFAULT_REASONING_EFFORT__;
-  if (window[key]?.version === 2) {
+  if (window[key]?.version === 3) {
     window[key].configure(configuredEffort);
     return true;
   }
@@ -55,6 +55,7 @@
   };
   const scan = () => {
     scheduled = false;
+    if (window[key]?.observer !== observer) return;
     const active = new Set();
     document.querySelectorAll('[data-slot="conversation.input.model"] button').forEach(button => {
       for (let fiber = currentFiber(button); fiber; fiber = fiber.return) {
@@ -84,13 +85,26 @@
     scheduled = true;
     queueMicrotask(scan);
   };
-  const observer = new MutationObserver(schedule);
+  const scope = '[data-slot="conversation.input.model"]';
+  const touchesScope = node => node.nodeType === 1 && (node.matches(scope) || node.querySelector(scope));
+  const observer = new MutationObserver(records => {
+    if (scheduled) return;
+    for (const record of records) {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (record.type === 'attributes' || target?.closest(scope) ||
+          Array.prototype.some.call(record.addedNodes, touchesScope) ||
+          Array.prototype.some.call(record.removedNodes, touchesScope)) {
+        schedule();
+        return;
+      }
+    }
+  });
   observer.observe(document.documentElement, {
     childList: true, subtree: true, attributes: true,
     attributeFilter: ['aria-busy', 'disabled'],
   });
   window[key] = {
-    version: 2, scan: schedule, observer,
+    version: 3, scan: schedule, observer,
     configure(value) {
       if (defaultEffort !== value) for (const entry of directories.values()) entry.modelKey = undefined;
       defaultEffort = value;

@@ -61,7 +61,8 @@ func withApplicationStyle(id string, s settings.DroidSettings, layout string) st
 	return `(() => { if (window.frameElement?.id === 'deck-native-style-sampler') return true;
 ` + preferredEffortSource + `
 const apply = () => { ` + strings.TrimSuffix(strings.TrimSpace(layout), ";") + `;
-` + nativeStyleSamplerSource + "\n" + weights + "\n" + colors + "\n" + lineHeight + sidebarMode + `
+` + nativeStyleSamplerSource + "\nwindow.__deckNativeStyles.install(() => {\n" + weights + "\n" + colors + "\n" + lineHeight + sidebarMode + `
+});
 return true; }; if (document.documentElement) return apply();
 document.addEventListener('DOMContentLoaded', apply, { once: true }); return true; })()`
 }

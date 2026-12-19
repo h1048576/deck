@@ -39,11 +39,8 @@ func ExtractScripts(dir string) error {
 			return err
 		}
 		content = withPowerShellBOM(path, content)
-		if existing, err := os.ReadFile(target); err == nil && string(existing) == string(content) {
+		if existing, err := os.ReadFile(target); err == nil && bytes.Equal(existing, content) {
 			return nil
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
 		}
 		return os.WriteFile(target, content, 0o644)
 	})
@@ -98,9 +95,16 @@ func (e *psError) Error() string { return e.message }
 
 // psExec runs a PowerShell command and returns raw stdout (mirrors execFile).
 func psExec(command string, timeout time.Duration) (string, string, *psError) {
+	return psExecInput(command, timeout, nil)
+}
+
+func psExecInput(command string, timeout time.Duration, input []byte) (string, string, *psError) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, powershellPath(), psArgs(command)...)
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	// 脚本启动的子进程可能继承输出管道；超时结束 PowerShell 后不再等待它们关闭管道。
 	cmd.WaitDelay = 2 * time.Second
@@ -133,11 +137,12 @@ func newPSOutput(consume func(line string)) *psOutput {
 	return &psOutput{consume: consume}
 }
 
+var xmlEntities = strings.NewReplacer(
+	"&lt;", "<", "&gt;", ">", "&quot;", "\"", "&apos;", "'", "&amp;", "&",
+)
+
 func decodeCLIXML(value string) string {
-	replacer := strings.NewReplacer(
-		"&lt;", "<", "&gt;", ">", "&quot;", "\"", "&apos;", "'", "&amp;", "&",
-	)
-	value = replacer.Replace(value)
+	value = xmlEntities.Replace(value)
 	return hexPattern.ReplaceAllStringFunc(value, func(match string) string {
 		code, err := strconv.ParseInt(match[2:6], 16, 32)
 		if err != nil {

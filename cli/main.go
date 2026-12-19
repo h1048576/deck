@@ -228,13 +228,7 @@ func showStatus(manager *gui.ApplicationManager, prefs settings.Preferences, opt
 	if len(ids) == 0 {
 		ids = settings.NormalizeMenuOrder(prefs.MenuOrder)
 	}
-	// 检测并发由 GUI 和 CLI 共用的 detectSlots 限制，按输入顺序输出。
-	results := make([]gui.ApplicationStatus, len(ids))
-	var wg sync.WaitGroup
-	for i, id := range ids {
-		wg.Go(func() { results[i] = manager.Status(id, prefs.Applications[id]) })
-	}
-	wg.Wait()
+	results := manager.Statuses(ids, prefs)
 	code := 0
 	for _, result := range results {
 		if result.Error != "" {

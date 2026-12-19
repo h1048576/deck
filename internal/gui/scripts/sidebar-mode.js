@@ -292,13 +292,8 @@
     }
   };
 
-  const cleanup = () => {
-    for (const element of marked) {
-      if (!element.isConnected) {
-        element.removeAttribute(marker);
-        marked.delete(element);
-      }
-    }
+  const cleanup = removed => {
+    for (const element of removed) if (marked.delete(element)) element.removeAttribute(marker);
     for (const [root, style] of roots) {
       if (root !== document && !root.host.isConnected) {
         style.remove();

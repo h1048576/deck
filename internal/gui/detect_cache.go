@@ -66,20 +66,23 @@ func (s *installationStore) lookup(key string) *installation {
 }
 
 func (s *installationStore) save(key string, value *installation) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.load()
-	if value == nil {
-		if _, ok := s.entries[key]; !ok {
-			return
+	s.saveAll(map[string]*installation{key: value})
+}
+
+func (s *installationStore) saveAll(values map[string]*installation) {
+	if len(values) == 0 {
+		return
+	}
+	updates := make(map[string]persistedInstallation, len(values))
+	for key, value := range values {
+		if value == nil {
+			continue
 		}
-		delete(s.entries, key)
-	} else {
 		info, err := os.Stat(value.Path)
 		if err != nil || info.IsDir() {
-			return
+			continue
 		}
-		s.entries[key] = persistedInstallation{
+		updates[key] = persistedInstallation{
 			Name:     value.Name,
 			Path:     value.Path,
 			Version:  value.Version,
@@ -87,6 +90,21 @@ func (s *installationStore) save(key string, value *installation) {
 			ModTime:  info.ModTime().UnixNano(),
 			Detected: time.Now().UnixMilli(),
 		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	oldCount := len(s.entries)
+	for key, value := range values {
+		if value == nil {
+			delete(s.entries, key)
+		}
+	}
+	if len(updates) == 0 && len(s.entries) == oldCount {
+		return
+	}
+	for key, entry := range updates {
+		s.entries[key] = entry
 	}
 	text, err := json.MarshalIndent(s.entries, "", "  ")
 	if err != nil {

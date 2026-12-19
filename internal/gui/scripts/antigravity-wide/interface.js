@@ -201,10 +201,11 @@
     };
 
     const observer = new MutationObserver(records => {
-      if (records.some(record => record.type !== 'attributes' ||
-          (record.attributeName !== insetAttr && record.attributeName !== 'data-deck-antigravity-hidden-model'))) {
-        schedule();
-      }
+      // 查找浮层时本就跳过会话内容，框内的流式输出无需重算整列。框本身的样式仍需检查。
+      if (!frame && records.some(record => {
+        const target = record.type === 'attributes' ? record.target.parentElement : record.target;
+        return !target?.closest?.(boxSelector);
+      })) schedule();
     });
     observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-state'] });
     const bodyObserver = new MutationObserver(schedule);
@@ -298,7 +299,8 @@
     const hidden = new Set();
     for (const label of document.querySelectorAll(selector)) {
       const row = label.closest('button, [role^="menuitem"], [role="option"]') || label;
-      if (patterns.some(pattern => modelIdentity(label).some(value => pattern.test(value)))) hidden.add(row);
+      const values = modelIdentity(label);
+      if (patterns.some(pattern => values.some(value => pattern.test(value)))) hidden.add(row);
     }
     for (const row of document.querySelectorAll(`[${marker}]`)) {
       if (!hidden.has(row)) row.removeAttribute(marker);

@@ -299,7 +299,12 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
 
     const content = el('div')
     content.id = 'harness-models-content'
-    content.hidden = !state.modelsSectionOpen
+    if (!state.modelsSectionOpen) {
+      content.hidden = true
+      wrap.appendChild(content)
+      root.appendChild(wrap)
+      return
+    }
     MODEL_HARNESSES.forEach(harness => {
       const sources = inventory.sources.filter(source => source.harness === harness)
       const source = sources.find(item => item.editable) ?? sources[0]
@@ -652,7 +657,12 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
 
     const content = el('div')
     content.id = 'harness-mcps-content'
-    content.hidden = !state.mcpsSectionOpen
+    if (!state.mcpsSectionOpen) {
+      content.hidden = true
+      wrap.appendChild(content)
+      root.appendChild(wrap)
+      return
+    }
     MCP_IDS.forEach(id => {
       const source = inventory.sources.find(item => item.harness === id)
       const servers = source?.servers ?? []

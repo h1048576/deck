@@ -30,11 +30,10 @@ function Find-T3CodeExecutable([string[]]$Names) {
             if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
         }
     }
-    foreach ($name in $Names) {
-        foreach ($process in (Get-CimInstance Win32_Process -Filter "Name = '$name'" -ErrorAction SilentlyContinue)) {
-            $path = $process.ExecutablePath
-            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { return $path }
-        }
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'installation-discovery.ps1')
+    foreach ($process in (Get-DeckProcessCandidates $Names)) {
+        $path = $process.ExecutablePath
+        if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { return $path }
     }
 }
 

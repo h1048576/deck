@@ -84,13 +84,9 @@ function Get-PaseoApplication {
     }
 
     $executableCandidates = New-Object 'System.Collections.Generic.List[string]'
-    $uninstallRoots = @(
-        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    )
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'installation-discovery.ps1')
 
-    $uninstallEntries = @(Get-ItemProperty -Path $uninstallRoots -ErrorAction SilentlyContinue | Where-Object {
+    $uninstallEntries = @(Get-DeckInstallEntries | Where-Object {
         "$($_.DisplayName)" -match '(?i)^Paseo(?:\s|$)'
     })
     foreach ($entry in $uninstallEntries) {

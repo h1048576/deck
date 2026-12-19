@@ -1,6 +1,6 @@
 (() => {
   const key = '__deckDroidComposer';
-  if (window[key]?.version === 2) {
+  if (window[key]?.version === 3) {
     window[key].scan();
     return true;
   }
@@ -55,6 +55,7 @@
   let scheduled = false;
   const scan = () => {
     scheduled = false;
+    if (window[key]?.observer !== observer) return;
     for (const [wrapper, project] of projects) {
       if (!wrapper.isConnected) {
         project.remove();
@@ -78,7 +79,7 @@
       // 排序由 CSS order 控制，不移动应用自己的节点，避免破坏 React 的 DOM 管理。
       if (plus.nextElementSibling !== project) plus.after(project);
       const path = resolveProject(wrapper);
-      project.hidden = !path;
+      if (project.hidden !== !path) project.hidden = !path;
       if (path) {
         setText(project.querySelector('span'), basename(path));
         setTitle(project, path);
@@ -90,9 +91,22 @@
     scheduled = true;
     setTimeout(scan, 16);
   };
-  const observer = new MutationObserver(schedule);
-  observer.observe(document.documentElement, { childList: true, subtree: true });
-  window[key] = { version: 2, scan: schedule, observer };
+  const scope = '[data-testid="chat-composer-wrapper"], [data-testid="project-selector-trigger"], [data-session-id]';
+  const touchesScope = node => node.nodeType === 1 && (node.matches(scope) || node.querySelector(scope));
+  const observer = new MutationObserver(records => {
+    if (scheduled) return;
+    for (const record of records) {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (target?.closest(scope) ||
+          Array.prototype.some.call(record.addedNodes, touchesScope) ||
+          Array.prototype.some.call(record.removedNodes, touchesScope)) {
+        schedule();
+        return;
+      }
+    }
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true, attributeFilter: ['data-session-id', 'aria-current', 'data-state'] });
+  window[key] = { version: 3, scan: schedule, observer };
   scan();
   return true;
 })()

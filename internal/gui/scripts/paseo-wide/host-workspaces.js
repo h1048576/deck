@@ -9,6 +9,7 @@
   let store;
   let loading;
   let lastAttempt = 0;
+  let retry = 0;
   let scheduled = false;
   const controls = new Map();
   const style = document.createElement('style');
@@ -76,7 +77,12 @@
     }
     const rows = document.querySelectorAll(selector);
     if (!rows.length) return;
-    if (!store && !loading && Date.now() - lastAttempt > 5000) resolveStore().then(schedule);
+    // 菜单先于 Metro 模块就绪时，保留重试机会，无需依赖聊天区更新。
+    if (!store && !loading && !retry) {
+      const delay = lastAttempt + 5000 - Date.now();
+      if (delay <= 0) resolveStore().then(schedule);
+      else retry = setTimeout(() => { retry = 0; schedule(); }, delay);
+    }
     const selected = store?.getState().hostFilters || [];
     for (const row of rows) {
       const hostId = row.getAttribute('data-testid').slice(prefix.length);
@@ -135,8 +141,20 @@
   // 在 React 的菜单行处理之前接管点击，名称、地址和单选按钮行为一致。
   document.addEventListener('click', selectRow, true);
   document.addEventListener('keydown', selectRow, true);
-  const observer = new MutationObserver(schedule);
-  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  const touchesScope = node => node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector));
+  const observer = new MutationObserver(records => {
+    if (scheduled) return;
+    for (const record of records) {
+      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      if (target?.closest(selector) ||
+          Array.prototype.some.call(record.addedNodes, touchesScope) ||
+          Array.prototype.some.call(record.removedNodes, touchesScope)) {
+        schedule();
+        return;
+      }
+    }
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributeFilter: ['data-testid'] });
   window[key] = { scan: schedule, observer };
   resolveStore().then(schedule);
   scan();

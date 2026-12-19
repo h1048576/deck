@@ -30,14 +30,6 @@ func (d *droidRuntime) dispose() {
 	d.connection.dispose()
 }
 
-func (d *droidRuntime) connectPages(port int, s settings.DroidSettings, log LogFunc) error {
-	if err := d.connection.connect(port, droidInjectionSource(s), log); err != nil {
-		return err
-	}
-	watchDroidUsage(d.connection)
-	return nil
-}
-
 func (d *droidRuntime) runWindows(action string, s settings.DroidSettings, log LogFunc, onStage func(string)) (int, error) {
 	args := []string{"& " + psQuote(filepath.Join(d.rt.scriptsDir, "droid-wide", "droid.ps1")),
 		"-Width", psQuote(s.Width), "-MaxWidth", psQuote(s.MaxWidth), "-ChatHeight", psQuote(s.ChatHeight),
@@ -48,6 +40,8 @@ func (d *droidRuntime) runWindows(action string, s settings.DroidSettings, log L
 	}
 	if action == "normal" {
 		args = append(args, "-Normal")
+	} else if action == "apply" {
+		args = append(args, "-LaunchOnly")
 	}
 	cmd := exec.Command(powershellPath(), psArgs(strings.Join(args, " "))...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
@@ -145,11 +139,13 @@ func exitCodeText(code int) string {
 }
 
 func (d *droidRuntime) waitForPages(port int, s settings.DroidSettings, log LogFunc) error {
+	source := droidInjectionSource(s)
 	deadline := time.Now().Add(60 * time.Second)
 	var failure error = &psError{message: "Droid 未提供可用的调试页面。"}
 	for {
-		err := d.connectPages(port, s, log)
+		err := d.connection.connect(port, source, log)
 		if err == nil {
+			watchDroidUsage(d.connection)
 			return nil
 		}
 		failure = err

@@ -68,7 +68,8 @@ function Resolve-ZCode {
         Add-ZCodeCandidate $candidates $ZCodePath
     }
 
-    $runningPaths = @(Get-CimInstance Win32_Process -Filter "Name = 'ZCode.exe'" -ErrorAction SilentlyContinue |
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'installation-discovery.ps1')
+    $runningPaths = @(Get-DeckProcessCandidates 'ZCode.exe' |
         ForEach-Object { $_.ExecutablePath } |
         Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
         Select-Object -Unique)
@@ -88,12 +89,7 @@ function Resolve-ZCode {
         }
     }
 
-    $uninstallRoots = @(
-        'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
-        'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
-    )
-    $installEntries = @(Get-ItemProperty $uninstallRoots -ErrorAction SilentlyContinue |
+    $installEntries = @(Get-DeckInstallEntries |
         Where-Object { "$($_.DisplayName)" -match '(?i)^ZCode(?:\s|$)' })
     foreach ($entry in $installEntries) {
         Add-ZCodeCandidate $candidates "$($entry.InstallLocation)"

@@ -1,13 +1,14 @@
 (() => {
   if (window.frameElement?.id === 'deck-native-style-sampler') return;
   const key = '__deckNativeStyles';
-  if (window[key]?.version === 3) return;
+  if (window[key]?.version === 4) return;
   window.__deckFontWeights?.dispose();
   window.__deckFontWeights = null;
   window.__deckCodexLineHeight?.dispose();
   window.__deckCodexLineHeight = null;
   window.__deckApplicationColors?.dispose();
   window.__deckApplicationColors = null;
+  window.__deckSidebarMode?.dispose();
   window[key]?.dispose();
   let frame = null;
   let nativeDocument = null;
@@ -17,12 +18,14 @@
   const ownNode = node => node instanceof Element &&
     (node.id.startsWith('deck-') || node.hasAttribute('data-deck-probe'));
   const parentOf = element => element.parentElement || element.getRootNode().host;
+  const excluded = name => name.startsWith('data-deck-') || /^on/i.test(name);
   const attributes = (source, target) => {
-    for (const attribute of [...target.attributes]) target.removeAttribute(attribute.name);
-    for (const attribute of source.attributes) {
-      if (!attribute.name.startsWith('data-deck-') && !/^on/i.test(attribute.name)) {
-        target.setAttribute(attribute.name, attribute.value);
-      }
+    for (let i = target.attributes.length - 1; i >= 0; i--) {
+      const name = target.attributes[i].name;
+      if (!source.hasAttribute(name) || excluded(name)) target.removeAttribute(name);
+    }
+    for (const { name, value } of source.attributes) {
+      if (!excluded(name) && target.getAttribute(name) !== value) target.setAttribute(name, value);
     }
   };
   const cssText = sheets => [...sheets].filter(sheet => !sheet.disabled && !ownNode(sheet.ownerNode)).map(sheet => {
@@ -40,7 +43,11 @@
     if (ownNode(node) || /^(SCRIPT|LINK|META|BASE)$/.test(node.tagName) || (!inShadow && node.tagName === 'STYLE')) return null;
     const copy = nativeDocument.importNode(node, false);
     copies.set(node, copy);
-    attributes(node, copy);
+    // importNode 已复制属性，只剔除事件及 Deck 标记。
+    for (let i = copy.attributes.length - 1; i >= 0; i--) {
+      const name = copy.attributes[i].name;
+      if (excluded(name)) copy.removeAttribute(name);
+    }
     // 镜像只参与样式计算，不加载页面、媒体或执行应用代码。
     if (/^(IFRAME|OBJECT|EMBED|IMG|VIDEO|AUDIO|SOURCE)$/.test(node.tagName)) {
       for (const name of ['src', 'srcdoc', 'srcset', 'data', 'poster', 'autoplay']) copy.removeAttribute(name);
@@ -100,7 +107,7 @@
       nativeDocument.body.replaceWith(body);
       return;
     }
-    attributes(document.body, nativeDocument.body);
+    const synced = new Set([document.documentElement]);
     for (const scope of scopes) {
       if (!scope.isConnected || scope === document.documentElement) continue;
       let branch = scope;
@@ -109,6 +116,8 @@
       if (!parent) continue;
       // 同步继承链上的类名和变量，镜像中的旧行高覆盖不会参与继承。
       for (let ancestor = parentOf(branch); ancestor && copies.has(ancestor); ancestor = parentOf(ancestor)) {
+        if (synced.has(ancestor)) break;
+        synced.add(ancestor);
         attributes(ancestor, copies.get(ancestor));
       }
       const previous = copies.get(branch);
@@ -136,6 +145,12 @@
     }
     return result;
   };
+  // 同一次同步注入只建一次镜像。离开调用栈后释放列表，后续重采样仍按各自的时机执行。
+  let batch = null;
+  const install = callback => {
+    batch = {};
+    try { callback(); } finally { batch = null; }
+  };
   const watch = ({ measure, relevantProperty, cleanup, deferWhileEditing = true, delay = 300 }) => {
     clients++;
     let stopped = false, timer = null, full = true, initialized = false;
@@ -149,17 +164,22 @@
       return [...style].filter(relevantProperty).sort()
         .map(name => `${name}:${style.getPropertyValue(name)}!${style.getPropertyPriority(name)}`).join(';');
     };
-    const queue = (scope = document.documentElement, invalidate = false) => {
+    const schedule = () => {
       if (stopped) return;
-      if (invalidate) cssDirty = true;
-      if (scope === document.documentElement || scope === document.body) full = true;
-      else if (scope instanceof Element && !ownNode(scope)) dirty.add(scope);
       if (!firstQueued) firstQueued = performance.now();
       if (deferWhileEditing && editing() && initialized) return;
       clearTimeout(timer);
       timer = setTimeout(refresh, Math.min(delay, Math.max(0, 1500 - (performance.now() - firstQueued))));
     };
     const observer = new MutationObserver(records => {
+      const removed = [];
+      let changed = false;
+      const queue = (scope, invalidate = false) => {
+        changed = true;
+        if (invalidate) cssDirty = true;
+        if (scope === document.documentElement || scope === document.body) full = true;
+        else if (!full && scope.isConnected) dirty.add(scope);
+      };
       for (const record of records) {
         if (ownNode(record.target)) continue;
         if (record.target instanceof Element && record.target.matches('style, link[rel="stylesheet"]')) {
@@ -173,15 +193,30 @@
           if (record.attributeName === 'style' && signature(record.oldValue) === signature(record.target.getAttribute('style'))) continue;
           queue(record.target);
         } else {
-          const added = [...record.addedNodes].filter(node => node instanceof Element && !ownNode(node));
-          const removed = [...record.removedNodes].filter(node => node instanceof Element && !ownNode(node));
-          // 删除节点只清理缓存；不因一个图标/流式占位符被替换而重采样整段历史。
-          for (const node of removed) copies.get(node)?.remove();
-          if (removed.length) cleanup?.();
-          for (const node of added) if (node instanceof HTMLElement) queue(node);
-          if ([...added, ...removed].some(node => node.matches('style, link[rel="stylesheet"]'))) queue(document.documentElement, true);
+          for (const node of record.removedNodes) {
+            if (!(node instanceof Element) || ownNode(node)) continue;
+            copies.get(node)?.remove();
+            if (!node.isConnected) {
+              elementsIn(node, removed);
+            }
+            if (node.matches('style, link[rel="stylesheet"]')) queue(document.documentElement, true);
+          }
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element) || ownNode(node)) continue;
+            if (node.matches('style, link[rel="stylesheet"]')) queue(document.documentElement, true);
+            else if (node instanceof HTMLElement) queue(node);
+          }
         }
       }
+      // 一次渲染可能同时删除成百上千条消息，只清理一次。
+      if (removed.length) {
+        for (const node of removed) {
+          dirty.delete(node);
+          if (node.shadowRoot) observedRoots.delete(node.shadowRoot);
+        }
+        cleanup?.(removed);
+      }
+      if (changed) schedule();
     });
     const observe = root => observer.observe(root, { childList: true, subtree: true, attributes: true, attributeOldValue: true,
       attributeFilter: ['class', 'style', 'data-theme', 'data-ds-dark-theme', 'disabled', 'media', 'href'] });
@@ -202,14 +237,18 @@
       if (!scopes.length) return;
       observer.disconnect();
       try {
-        prepare(scopes, wasFull);
-        const elements = scopes.flatMap(scope => elementsIn(scope));
+        let elements = wasFull && batch?.elements;
+        if (!elements) {
+          prepare(scopes, wasFull);
+          elements = [];
+          for (const scope of scopes) elementsIn(scope, elements);
+          if (wasFull && batch) batch.elements = elements;
+        }
         for (const element of elements) if (element.shadowRoot) observedRoots.add(element.shadowRoot);
         measure(elements, element => {
           const copy = copies.get(element);
           return copy ? nativeDocument.defaultView.getComputedStyle(copy) : null;
         }, stats, wasFull);
-        cleanup?.();
         stats.passes++;
         if (wasFull) stats.fullPasses++;
         stats.elements += elements.length;
@@ -223,7 +262,7 @@
       }
     }
     const onFocusOut = () => { if (full || dirty.size) { clearTimeout(timer); timer = setTimeout(refresh, 0); } };
-    const invalidate = () => queue(document.documentElement, true);
+    const invalidate = () => { full = cssDirty = true; schedule(); };
     let viewport = `${window.innerWidth}:${window.innerHeight}:${window.devicePixelRatio}`;
     const onResize = () => {
       const current = `${window.innerWidth}:${window.innerHeight}:${window.devicePixelRatio}`;
@@ -258,5 +297,5 @@
       if (--clients === 0) { frame?.remove(); frame = null; nativeDocument = null; copies = new WeakMap(); }
     } };
   };
-  window[key] = { version: 3, watch, dispose() { frame?.remove(); } };
+  window[key] = { version: 4, install, watch, dispose() { frame?.remove(); } };
 })();

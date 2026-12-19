@@ -5,13 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
+	"iter"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 )
@@ -171,27 +170,36 @@ func readCodexSessionUsage(home string) []modelUsageItem {
 		path string
 		time time.Time
 	}
-	var files []logFile
+	// 仅保留最近五条，旧会话即使跨目录继续写入也参与比较。
+	var files [5]logFile
+	count := 0
 	_ = filepath.WalkDir(filepath.Join(home, "sessions"), func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() || !strings.HasPrefix(entry.Name(), "rollout-") || !strings.HasSuffix(entry.Name(), ".jsonl") {
 			return nil
 		}
-		if info, err := entry.Info(); err == nil {
-			files = append(files, logFile{path, info.ModTime()})
+		info, err := entry.Info()
+		if err != nil {
+			return nil
+		}
+		modified := info.ModTime()
+		pos := count
+		for pos > 0 && modified.After(files[pos-1].time) {
+			pos--
+		}
+		if pos < len(files) {
+			count = min(count+1, len(files))
+			copy(files[pos+1:count], files[pos:count-1])
+			files[pos] = logFile{path, modified}
 		}
 		return nil
 	})
-	sort.Slice(files, func(i, j int) bool { return files[i].time.After(files[j].time) })
-	if len(files) > 5 {
-		files = files[:5]
-	}
 	type limitWindow struct {
 		UsedPercent   *float64 `json:"used_percent"`
 		WindowMinutes int64    `json:"window_minutes"`
 		ResetsAt      int64    `json:"resets_at"`
 	}
-	for _, file := range files {
-		for _, line := range tailLines(file.path, 2<<20) {
+	for _, file := range files[:count] {
+		for line := range tailLines(file.path, 2<<20) {
 			if !bytes.Contains(line, []byte(`"rate_limits"`)) {
 				continue
 			}
@@ -229,36 +237,56 @@ func readCodexSessionUsage(home string) []modelUsageItem {
 	return nil
 }
 
-// tailLines 返回文件末尾最多 limit 字节内的完整行，按从新到旧排列。
-func tailLines(path string, limit int64) [][]byte {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil
+// tailLines 逆向按块读取，命中后立即停止。跨块的行保留到下一轮，行切片只在本次迭代有效。
+func tailLines(path string, limit int64) iter.Seq[[]byte] {
+	return func(yield func([]byte) bool) {
+		file, err := os.Open(path)
+		if err != nil {
+			return
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil {
+			return
+		}
+		end := info.Size()
+		start := max(0, end-limit)
+		const block = 32 << 10
+		buf := make([]byte, min(block, end-start))
+		// 未读完的行放在缓冲区末尾，前面预留空间读取上一块。
+		left := len(buf)
+		for end > start {
+			size := int(min(block, end-start))
+			if left < size {
+				grown := make([]byte, min(int64(len(buf)*2), limit))
+				copy(grown[len(grown)-len(buf):], buf)
+				left += len(grown) - len(buf)
+				buf = grown
+			}
+			end -= int64(size)
+			if _, err := file.ReadAt(buf[left-size:left], end); err != nil {
+				return
+			}
+			begin := left - size
+			lineEnd := len(buf)
+			for {
+				i := bytes.LastIndexByte(buf[begin:left], '\n')
+				if i < 0 {
+					break
+				}
+				left = begin + i
+				if !yield(buf[left+1 : lineEnd]) {
+					return
+				}
+				lineEnd = left
+			}
+			left = len(buf) - (lineEnd - begin)
+			copy(buf[left:], buf[begin:lineEnd])
+		}
+		if start == 0 {
+			yield(buf[left:])
+		}
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil
-	}
-	offset := int64(0)
-	if info.Size() > limit {
-		offset = info.Size() - limit
-	}
-	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return nil
-	}
-	data, err := io.ReadAll(file)
-	if err != nil {
-		return nil
-	}
-	lines := bytes.Split(data, []byte("\n"))
-	if offset > 0 && len(lines) > 0 {
-		lines = lines[1:]
-	}
-	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
-		lines[i], lines[j] = lines[j], lines[i]
-	}
-	return lines
 }
 
 func loadCodexUsage() modelUsage {

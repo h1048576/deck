@@ -18,6 +18,9 @@ var injectionTemplatesJSON []byte
 //go:embed scripts/codex-wide/content-width.js
 var codexContentWidthSource string
 
+//go:embed scripts/codex-wide/summary-guard.js
+var codexSummaryGuardSource string
+
 //go:embed scripts/line-height.js
 var applicationLineHeightSource string
 
@@ -223,9 +226,11 @@ func applicationLayoutInjection(id string, s settings.DroidSettings) string {
 		}
 		selector, _ := json.Marshal(ordered)
 		widthGuardSource += "\n" + strings.ReplaceAll(codexModelSelectorSource, "__DECK_MODEL_SELECTOR__", string(selector))
+		if s.PreventSummary {
+			widthGuardSource += ";\n" + codexSummaryGuardSource
+		}
+		source = strings.ReplaceAll(source, "$widthGuardSource", widthGuardSource)
 	}
-	source = strings.ReplaceAll(source, "$widthGuardSource", widthGuardSource)
-	source = strings.ReplaceAll(source, "$PreventSummary", map[bool]string{true: "1", false: "0"}[s.PreventSummary])
 	sidebar := sidebarInjection(id, s.SidebarWidth)
 	if id == "workbuddy" {
 		sidebar = workbuddySidebarInjection(s.SidebarWidth)
