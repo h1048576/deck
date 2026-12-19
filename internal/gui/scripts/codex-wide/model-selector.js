@@ -1,7 +1,7 @@
 (() => {
   const key = '__deckCodexModelSelector';
   const configured = __DECK_MODEL_SELECTOR__;
-  if (window[key]?.version === 4) {
+  if (window[key]?.version === 5) {
     window[key].configure(configured);
     return;
   }
@@ -78,6 +78,28 @@
     return '';
   };
   const selected = (ctx, value) => ctx?.picker.model === value.model && ctx.picker.reasoningEffort === value.reasoningEffort;
+  const appliedModels = new WeakMap();
+  const applyDefaultEffort = native => {
+    if (!native.getClientRects().length || controls.get(native)?.pendingSelection) return;
+    const ctx = context(native);
+    const model = ctx?.picker.model;
+    if (!model || appliedModels.get(native) === model) return;
+    const info = ctx.picker.modelOptions.find(o => o.model?.model === model || o.model?.id === model)?.model;
+    const reasoningEffort = deckPreferredEffort(`${model} ${info?.displayName || ''}`,
+      info?.supportedReasoningEfforts?.map(o => o.reasoningEffort));
+    if (!reasoningEffort) {
+      appliedModels.delete(native);
+      return;
+    }
+    if (unavailable(ctx, { model, reasoningEffort })) return;
+    appliedModels.set(native, model);
+    if (ctx.picker.reasoningEffort === reasoningEffort) return;
+    void selectPower(ctx, { model, reasoningEffort }).catch(error => console.warn('[Deck] 设置推理等级失败', error));
+  };
+  const selectPower = async (ctx, value) => ctx.selection.onSelectPower({
+    id: `${value.model}:${value.reasoningEffort}`, model: value.model,
+    reasoningEffort: value.reasoningEffort, isLocked: false,
+  });
   const text = (element, value) => { if (element.textContent !== value) element.textContent = value; };
   const position = () => {
     if (!active || !panel.matches(':popover-open')) return;
@@ -133,10 +155,8 @@
     control.pendingSelection = pending;
     try {
       // 与原生推理等级选项调用同一个入口，同时提交模型与推理等级。
-      await ctx.selection.onSelectPower({
-        id: `${value.model}:${value.reasoningEffort}`, model: value.model,
-        reasoningEffort: value.reasoningEffort, isLocked: false,
-      });
+      await selectPower(ctx, value);
+      appliedModels.set(control.native, value.model);
       close();
       refresh(control);
       // 原生组件可能稍后才提交；未实际切换时回到真实选项，不保留乐观显示。
@@ -263,8 +283,9 @@
         controls.delete(native);
       }
     }
-    if (!entries.length) return;
     for (const native of document.querySelectorAll(nativeSelector)) {
+      applyDefaultEffort(native);
+      if (!entries.length) continue;
       const footer = native.closest('[data-composer-footer-responsive]');
       const project = footer?.querySelector('.deck-current-project');
       if (!project) continue;
@@ -313,7 +334,7 @@
   });
   observer.observe(document.documentElement, {
     childList: true, subtree: true, characterData: true,
-    attributes: true, attributeFilter: ['data-selected-reasoning-effort', 'disabled'],
+    attributes: true, attributeFilter: ['data-selected-reasoning-effort', 'disabled', 'aria-label', 'aria-disabled'],
   });
   window.addEventListener('resize', position, { passive: true });
   document.addEventListener('scroll', position, { capture: true, passive: true });
@@ -326,7 +347,7 @@
     entries = (Array.isArray(values) ? values : Object.entries(values || {})).filter(([name, value]) => name.trim() && typeof value?.model === 'string' && typeof value?.reasoningEffort === 'string');
     scan();
   };
-  window[key] = { version: 4, configure, scan: schedule, dispose() {
+  window[key] = { version: 5, configure, scan: schedule, dispose() {
     disposed = true;
     observer.disconnect();
     window.removeEventListener('keydown', handleMenuKey, true);

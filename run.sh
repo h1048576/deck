@@ -1,30 +1,34 @@
 #!/usr/bin/env bash
 # deck 的 Windows 发布构建脚本，与 build/build-windows.ps1 的编译步骤一致，
-# 但只产出可执行文件，不打包 zip、不生成校验值。
-# 适用于 Git Bash / WSL / Linux 下交叉编译。
+# 但只产出可执行文件，不打包 zip、不生成校验值；构建完成后默认启动 deck.exe。
+# 适用于 Git Bash / WSL / Linux 下交叉编译，纯 Linux 环境只构建不运行。
 #
 # 产物：dist/deck.exe
 
 set -euo pipefail
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename -- "${BASH_SOURCE[0]}")"
 cd "$ROOT_DIR"
 
 DEFAULT_VERSION="0.0.1"
 VERSION="$DEFAULT_VERSION"
+RUN_AFTER_BUILD=1
+EXE_PATH="$ROOT_DIR/dist/deck.exe"
 
 usage() {
-    cat <<'EOF'
-用法: ./build.sh [选项] [版本号]
+    cat <<EOF
+用法: ./$SCRIPT_NAME [选项] [版本号]
 
 选项:
-  -v, --version <版本>  指定版本号（形如 0.1.0），默认 0.0.1
+  -v, --version <版本>  指定版本号（形如 0.1.0），默认 $DEFAULT_VERSION
+  -n, --no-run          构建完成后不运行
   -h, --help            显示本帮助
 
 示例:
-  ./build.sh
-  ./build.sh 0.1.0
-  ./build.sh --version 0.1.0
+  ./$SCRIPT_NAME
+  ./$SCRIPT_NAME 0.1.0
+  ./$SCRIPT_NAME --version 0.1.0 --no-run
 
 产物:
   dist/deck.exe
@@ -47,6 +51,10 @@ while [ $# -gt 0 ]; do
             VERSION="$2"
             shift 2
             ;;
+        -n|--no-run)
+            RUN_AFTER_BUILD=0
+            shift
+            ;;
         -*)
             fail "未知选项 $1（使用 --help 查看用法）"
             ;;
@@ -62,8 +70,6 @@ if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 
 command -v go >/dev/null 2>&1 || fail "未找到 go 命令，请先安装 Go"
-
-EXE_PATH="$ROOT_DIR/dist/deck.exe"
 
 # Windows 下正在运行的 deck.exe 会锁定输出文件，导致 go build 失败，
 # 因此构建前先结束正在运行的实例。
@@ -116,6 +122,37 @@ kill_running_deck() {
     fail "deck.exe 仍在运行，请手动关闭后重试"
 }
 
+# 启动构建产物。deck.exe 是 GUI 程序，用 start 脱离当前终端。
+run_deck() {
+    local uname_s
+    uname_s="$(uname -s 2>/dev/null || true)"
+    case "$uname_s" in
+        MINGW*|MSYS*|CYGWIN*)
+            if ! command -v cmd.exe >/dev/null 2>&1; then
+                echo "==> 未找到 cmd.exe，跳过运行"
+                return 0
+            fi
+            echo "==> 运行 deck.exe"
+            MSYS_NO_PATHCONV=1 cmd.exe /c start "" "$(cygpath -w "$EXE_PATH")"
+            ;;
+        Linux*)
+            if [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null; then
+                if ! command -v cmd.exe >/dev/null 2>&1; then
+                    echo "==> 未找到 cmd.exe，跳过运行"
+                    return 0
+                fi
+                echo "==> 运行 deck.exe"
+                cmd.exe /c start "" "$(wslpath -w "$EXE_PATH")"
+            else
+                echo "==> 当前为 Linux 环境，跳过运行"
+            fi
+            ;;
+        *)
+            echo "==> 当前环境无法运行 Windows 可执行文件，跳过运行"
+            ;;
+    esac
+}
+
 kill_running_deck
 
 # go-winres 会生成 <前缀>_windows_amd64.syso，构建结束后清理。
@@ -134,15 +171,21 @@ GO111MODULE=on go run github.com/tc-hib/go-winres@v0.3.3 make \
     --arch amd64 \
     --out "$RESOURCE_BASE" \
     --file-version "$VERSION" \
-    --product-version "$VERSION"
+    --product-version "$VERSION" \
+    || fail "生成 Windows 图标和版本资源失败"
 
 echo "==> 构建 deck.exe"
 GO111MODULE=on GOOS=windows GOARCH=amd64 go build \
     -tags production \
     -trimpath \
     -ldflags "-s -w -X main.version=$VERSION -H windowsgui" \
-    -o dist/deck.exe .
+    -o "$EXE_PATH" . \
+    || fail "构建 deck.exe 失败"
 
 echo
 echo "构建完成："
 ls -lh "$EXE_PATH"
+
+if [ "$RUN_AFTER_BUILD" -eq 1 ]; then
+    run_deck
+fi

@@ -231,15 +231,17 @@
   window[effortKey]?.abort();
   const effortEvents = new AbortController();
   window[effortKey] = effortEvents;
-  const withHighDefaults = config => {
+  const withEffortDefaults = config => {
     if (!config?.groupedModels || !config.clientModelConfigs?.length) return;
     const enabled = new Set(config.clientModelConfigs.filter(model => !model.disabled).map(model => model.modelId));
     let groups;
     for (const [id, group] of Object.entries(config.groupedModels)) {
-      if (group.defaultThinkingSuffix === 'high' || !enabled.has(id + '-high') ||
-          !group.supportedThinkingLevels?.some(level => level.thinkingSuffix === 'high')) continue;
+      const levels = group.supportedThinkingLevels?.map(level => level.thinkingSuffix)
+        .filter(suffix => enabled.has(id + '-' + suffix));
+      const target = deckPreferredEffort(`${id} ${group.displayName || group.label || ''}`, levels);
+      if (!target || group.defaultThinkingSuffix === target) continue;
       groups ??= { ...config.groupedModels };
-      groups[id] = { ...group, defaultThinkingSuffix: 'high' };
+      groups[id] = { ...group, defaultThinkingSuffix: target };
     }
     if (groups) return { ...config, groupedModels: groups };
   };
@@ -252,11 +254,11 @@
       const store = fiber.memoizedProps?.value?.store;
       const state = store?.getState?.();
       if (!state?.userStatus) continue;
-      const data = withHighDefaults(state.userStatus.cascadeModelConfigData);
+      const data = withEffortDefaults(state.userStatus.cascadeModelConfigData);
       if (data) store.dispatch({ type: 'userStatus/setUserStatus',
         payload: { ...state.userStatus, cascadeModelConfigData: data } });
       for (const [locationId, config] of Object.entries(state.locationModelConfigs?.byLocation || {})) {
-        const data = withHighDefaults(config);
+        const data = withEffortDefaults(config);
         if (data) store.dispatch({ type: 'locationModelConfigs/setLocationModelConfigs', payload: { locationId, data } });
       }
       break;

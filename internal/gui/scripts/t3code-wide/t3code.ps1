@@ -23,23 +23,32 @@ function Write-Step([string]$Message) {
     Write-Host "[T3Code Wide] $Message" -ForegroundColor Cyan
 }
 
+function Find-T3CodeExecutable([string[]]$Names) {
+    foreach ($root in @("$env:LOCALAPPDATA/Programs", $env:ProgramFiles)) {
+        foreach ($name in $Names) {
+            $path = Join-Path $root "t3code/$name"
+            if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+        }
+    }
+    foreach ($name in $Names) {
+        foreach ($process in (Get-CimInstance Win32_Process -Filter "Name = '$name'" -ErrorAction SilentlyContinue)) {
+            $path = $process.ExecutablePath
+            if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { return $path }
+        }
+    }
+}
+
 function Get-T3CodeApplication {
+    $names = @('T3 Code (Beta).exe', 'T3 Code.exe', 'T3Code.exe')
+    $nightly = 'T3 Code (Nightly).exe'
     if ($ExecutablePath) {
         $file = Get-Item -LiteralPath $ExecutablePath -ErrorAction Stop
-        if ($file.PSIsContainer -or $file.Name -notin @('T3 Code (Beta).exe', 'T3 Code.exe', 'T3Code.exe')) { throw '请选择 T3Code 的可执行文件。' }
+        if ($file.PSIsContainer -or $file.Name -notin ($names + $nightly)) { throw '请选择 T3Code 的可执行文件。' }
         return [pscustomobject]@{ Executable = $file.FullName; InstallRoot = $file.DirectoryName; Version = "$($file.VersionInfo.ProductVersion)" }
     }
 
-    $names = @('T3 Code (Beta).exe', 'T3 Code.exe', 'T3Code.exe')
-    $candidates = @(
-        foreach ($root in @("$env:LOCALAPPDATA/Programs", $env:ProgramFiles)) {
-            foreach ($name in $names) { Join-Path $root "t3code/$name" }
-        }
-        foreach ($name in $names) {
-            Get-CimInstance Win32_Process -Filter "Name = '$name'" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ExecutablePath
-        }
-    )
-    $executable = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+    $executable = Find-T3CodeExecutable $names
+    if (-not $executable) { $executable = Find-T3CodeExecutable $nightly }
     if (-not $executable) { throw '没有找到 Windows 版 T3Code，请先安装桌面应用。' }
     $file = Get-Item -LiteralPath $executable -ErrorAction Stop
     $version = "$($file.VersionInfo.ProductVersion)".Trim()

@@ -12,6 +12,13 @@ import (
 //go:embed scripts/claude-font/font.js
 var claudeFontSource string
 
+//go:embed scripts/claude-wide/reasoning-effort.js
+var claudeEffortSource string
+
+func claudeEffortScript() string {
+	return "(() => {\n" + preferredEffortSource + "\nreturn " + claudeEffortSource + "\n})()"
+}
+
 var claudeFontDefaultPattern = regexp.MustCompile(`const fontFamily = '[^'\r\n]*'`)
 
 // claudeFontScript 生成在 Claude 开发者工具 Console 中执行的字体脚本。

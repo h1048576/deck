@@ -794,6 +794,9 @@ func (h *host) buildRouter() *http.ServeMux {
 		}
 		writeJSON(rw, http.StatusOK, JobResult{Success: true, Message: fmt.Sprintf("%s 界面设置已生效。", name)})
 	})
+	mux.HandleFunc("POST /api/claude-effort-script", func(rw http.ResponseWriter, r *http.Request) {
+		writeResult(rw, map[string]string{"script": claudeEffortScript()}, nil)
+	})
 	mux.HandleFunc("POST /api/font-script", func(rw http.ResponseWriter, r *http.Request) {
 		var body struct {
 			FeatureID  any    `json:"featureId"`

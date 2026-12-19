@@ -1,7 +1,7 @@
 (() => {
   const key = '__deckDshReasoningEffort';
   const configuredEffort = __DECK_DEFAULT_REASONING_EFFORT__;
-  if (window[key]?.configure) {
+  if (window[key]?.version === 2) {
     window[key].configure(configuredEffort);
     return true;
   }
@@ -31,13 +31,18 @@
       ?.models?.find(item => item.id === current.model);
     if (!model) return;
 
-    // 首次接入保留手动选择。
-    const preserveEffort = entry.modelKey === undefined && current.reasoningEffort != null;
-    entry.modelKey = modelKey;
     const preferredEffort = defaultEffort;
-    const candidates = preferredEffort === 'xhigh' ? ['xhigh', 'high'] : [preferredEffort];
-    const targetEffort = candidates.find(id => model.reasoning?.efforts?.some(effort => effort.id === id));
-    if (preserveEffort || !targetEffort || current.reasoningEffort === targetEffort) return;
+    const levels = model.reasoning?.efforts?.filter(e => !e.disabled).map(e => e.id);
+    if (!levels?.length) {
+      entry.modelKey = undefined;
+      return;
+    }
+    // 沿用旧版默认项 xhigh 的配置值，固定等级仍按用户指定的值处理。
+    const targetEffort = preferredEffort === 'xhigh'
+      ? deckPreferredEffort(`${model.id} ${model.name || model.label || ''}`, levels)
+      : levels.find(id => id === preferredEffort);
+    entry.modelKey = modelKey;
+    if (!targetEffort || current.reasoningEffort === targetEffort) return;
 
     // 走原生选择接口，使实际会话参数与界面显示同步。
     Promise.resolve().then(() => {
@@ -85,8 +90,12 @@
     attributeFilter: ['aria-busy', 'disabled'],
   });
   window[key] = {
-    scan: schedule, observer,
-    configure(value) { defaultEffort = value; schedule(); },
+    version: 2, scan: schedule, observer,
+    configure(value) {
+      if (defaultEffort !== value) for (const entry of directories.values()) entry.modelKey = undefined;
+      defaultEffort = value;
+      schedule();
+    },
     dispose() {
       observer.disconnect();
       for (const entry of directories.values()) entry.unsubscribe();

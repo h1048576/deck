@@ -9,7 +9,7 @@
   const old = window[`__deckModelShortcut_${app}`];
   if (old) { window.removeEventListener('keydown', old.handle, true); delete window[`__deckModelShortcut_${app}`]; }
   const configured = __DECK_MODEL_SELECTOR__;
-  if (window[key]?.version === 21) {
+  if (window[key]?.version === 24) {
     window[key].configure(configured);
     return true;
   }
@@ -103,20 +103,28 @@
   };
   let storePromise;
   const modelStore = () => storePromise ||= (async () => {
-    const url = [...document.querySelectorAll('link[rel="modulepreload"]')].map(el => el.href)
-      .find(url => /\/utils-[^/]+\.js(?:\?.*)?$/.test(url));
-    if (!url) throw new Error('无法加载模型选项，请刷新应用后重试');
-    const module = await import(url);
-    const store = Object.values(module).find(value => typeof value?.getState === 'function' &&
-      typeof value.getState()?.setProviderModelOptions === 'function');
-    if (!store) throw new Error('当前应用版本不支持快捷推理等级');
-    return store;
+    // Nightly 将输入框的状态管理从 utils 移到了 ownerWindow。
+    for (const { href } of document.querySelectorAll('link[rel="modulepreload"]')) {
+      if (!/\/(?:utils|ownerWindow)-[^/]+\.js(?:\?.*)?$/.test(href)) continue;
+      const module = await import(href);
+      const store = Object.values(module).find(value => typeof value?.getState === 'function' &&
+        typeof value.getState()?.setProviderModelOptions === 'function');
+      if (store) return store;
+    }
+    throw new Error('当前应用版本不支持快捷推理等级');
   })().catch(error => { storePromise = null; throw error; });
-  const reasoningDescriptor = (p, value) => p?.instanceEntries?.find(e => e.instanceId === value.provider)
-    ?.snapshot?.models?.find(m => m.slug === value.model)?.capabilities?.optionDescriptors
-    ?.find(d => d.role === 'reasoning' || ['reasoningEffort', 'reasoning_effort', 'effort'].includes(d.id));
+  const modelInfo = (p, value) => p?.instanceEntries?.find(e => e.instanceId === value.provider)
+    ?.snapshot?.models?.find(m => m.slug === value.model);
+  const reasoningDescriptor = model => model?.capabilities?.optionDescriptors
+    ?.find(d => d.role === 'reasoning' || ['reasoningEffort', 'reasoning_effort', 'effort', 'thinking'].includes(d.id));
+  const preferredEffort = (ctx, value) => {
+    const model = modelInfo(ctx, value);
+    const options = reasoningDescriptor(model)?.options;
+    if (!options?.length) return;
+    return deckPreferredEffort(`${model.slug} ${model.name || ''}`, options.filter(o => !o.disabled).map(o => o.id));
+  };
   const currentEffort = (p, value) => {
-    const descriptor = reasoningDescriptor(p, value);
+    const descriptor = reasoningDescriptor(modelInfo(p, value));
     const options = p?.selectedModelSelection?.options || p?.effortColumn?.props?.traits?.modelOptions || [];
     return options.find(o => o.id === descriptor?.id)?.value ?? descriptor?.currentValue ?? descriptor?.options?.find(o => o.isDefault)?.id;
   };
@@ -129,7 +137,7 @@
       if (p.lockedProvider && p.lockedProvider !== entry.driverKind) return '当前会话已锁定供应商';
       if (p.lockedContinuationGroupKey && p.lockedContinuationGroupKey !== entry.continuationGroupKey) return '当前会话不支持此供应商';
       if (!p.modelOptionsByInstance.get(value.provider)?.some(m => m.slug === value.model)) return '当前未提供此模型';
-      if (value.reasoningEffort && !reasoningDescriptor(p, value)?.options?.some(o => o.id === value.reasoningEffort)) return '此模型不支持配置的推理等级';
+      if (value.reasoningEffort && !reasoningDescriptor(modelInfo(p, value))?.options?.some(o => o.id === value.reasoningEffort)) return '此模型不支持配置的推理等级';
       return p.getModelDisabledReason?.(value.provider, value.model) || '';
     }
     if (!p.canSwitchProvider && value.provider !== p.selectedProvider) return '已有会话只能切换当前 provider 的模型';
@@ -141,6 +149,46 @@
   const matchesModel = (p, value) => app === 't3code'
     ? p?.selectedModelSelection?.instanceId === value.provider && p.selectedModelSelection.model === value.model
     : p?.selectedProvider === value.provider && p.selectedModel === value.model;
+  const setEffort = (state, ctx, value, options) => {
+    const entry = ctx.instanceEntries.find(e => e.instanceId === value.provider);
+    const descriptor = reasoningDescriptor(modelInfo(ctx, value));
+    state.setProviderModelOptions(ctx.composerTarget, entry.driverKind,
+      [...options.filter(o => o.id !== descriptor.id), { id: descriptor.id, value: value.reasoningEffort }],
+      { instanceId: value.provider, model: value.model });
+  };
+  // 每个会话只在首次加载或切换模型时应用默认值，保留随后手动选择的等级。
+  const lastModels = new Map();
+  const applyDefaultEffort = async (native, ctx) => {
+    const selection = ctx?.selectedModelSelection;
+    if (!ctx?.composerTarget || !selection || ctx.disabled || ctx.isLoading || ctx.multipleModelSelections?.length) return;
+    const thread = JSON.stringify(ctx.composerTarget);
+    const model = JSON.stringify([selection.instanceId, selection.model]);
+    if (lastModels.get(thread) === model) return;
+    const value = { provider: selection.instanceId, model: selection.model };
+    value.reasoningEffort = preferredEffort(ctx, value);
+    if (!value.reasoningEffort) {
+      lastModels.delete(thread);
+      return;
+    }
+    const before = currentEffort(ctx, value);
+    if (before === value.reasoningEffort) {
+      lastModels.set(thread, model);
+      return;
+    }
+    try {
+      const store = await modelStore();
+      if (disposed || !native.isConnected || !native.getClientRects().length) return;
+      const latest = context(native);
+      if (lastModels.get(thread) === model || !matchesModel(latest, value) || JSON.stringify(latest.composerTarget) !== thread ||
+          latest.disabled || latest.isLoading || latest.multipleModelSelections?.length ||
+          preferredEffort(latest, value) !== value.reasoningEffort) return;
+      lastModels.set(thread, model);
+      if (currentEffort(latest, value) !== before) return;
+      setEffort(store.getState(), latest, value, latest.selectedModelSelection.options || latest.effortColumn?.props?.traits?.modelOptions || []);
+    } catch (error) {
+      console.warn('[Deck] 设置默认推理等级失败：', error);
+    }
+  };
   const text = (element, value) => { if (element.textContent !== value) element.textContent = value; };
   const position = () => {
     if (!active || !panel.matches(':popover-open')) return;
@@ -158,8 +206,7 @@
     active = null;
     if (restoreFocus) button?.focus({ preventScroll: true });
   };
-  const refresh = control => {
-    const ctx = context(control.native);
+  const refresh = (control, ctx = context(control.native)) => {
     if (control.pendingSelection && selected(ctx, control.pendingSelection.value)) {
       control.pendingSelection = null;
       clearTimeout(control.confirmTimer);
@@ -212,8 +259,6 @@
         const threadRef = latest.composerTarget;
         if (value.reasoningEffort && !threadRef) throw new Error('无法确定当前会话');
         if (JSON.stringify(threadRefAtStart) !== JSON.stringify(threadRef)) return null;
-        const entry = latest.instanceEntries.find(e => e.instanceId === value.provider);
-        const descriptor = reasoningDescriptor(latest, value);
         const state = store?.getState();
         const selection = latest.selectedModelSelection;
         const existing = selection?.instanceId === value.provider && selection.model === value.model
@@ -228,10 +273,10 @@
           if ((draft?.activeProvider !== value.provider || draft.modelSelectionByProvider?.[value.provider]?.model !== value.model) && !alreadyCurrent) {
             throw new Error('T3Code 未接受此次模型切换');
           }
-          state.setProviderModelOptions(threadRef, entry.driverKind,
-            [...existing.filter(o => o.id !== descriptor.id), { id: descriptor.id, value: value.reasoningEffort }],
-            { instanceId: value.provider, model: value.model });
+          setEffort(state, latest, value, existing);
         }
+        // 快捷菜单和快捷键使用配置值，原生选择器的默认等级不能覆盖这次切换。
+        if (threadRef) lastModels.set(JSON.stringify(threadRef), JSON.stringify([value.provider, value.model]));
       }
       else {
         // 同一输入框的切换串行执行，后续按键保留最新目标，避免异步请求乱序覆盖。
@@ -408,10 +453,13 @@
         controls.delete(native);
       }
     }
-    if (!entries.length) return;
+    if (!entries.length && app !== 't3code') return;
     for (const native of document.querySelectorAll(nativeSelector)) {
       // 未显示页面保留的输入区不应生成控件，否则会挂到当前页面的目录标签后。
       if (!native.getClientRects().length) continue;
+      const ctx = context(native);
+      if (app === 't3code' && !controls.get(native)?.pendingSelection) void applyDefaultEffort(native, ctx);
+      if (!entries.length) continue;
       const project = app === 't3code' ? native.closest('form')?.querySelector('.deck-project-label') : (() => { for (let row = native.parentElement; row; row = row.parentElement) { const label = [...row.querySelectorAll('.deck-project-label')].find(item => item.getClientRects().length); if (label) return label; } return null; })();
       if (!project) continue;
       let control = controls.get(native);
@@ -442,7 +490,7 @@
         const look = getComputedStyle(project);
         for (const name of ['color', 'fontSize', 'fontFamily']) if (control.button.style[name] !== look[name]) control.button.style[name] = look[name];
       }
-      refresh(control);
+      refresh(control, ctx);
     }
     position();
   };
@@ -464,7 +512,7 @@
   });
   observer.observe(document.documentElement, {
     childList: true, subtree: true, characterData: true,
-    attributes: true, attributeFilter: ['data-selected-reasoning-effort', 'disabled'],
+    attributes: true, attributeFilter: ['data-selected-reasoning-effort', 'disabled', 'aria-label', 'aria-expanded'],
   });
   window.addEventListener('resize', position, { passive: true });
   document.addEventListener('scroll', position, { capture: true, passive: true });
@@ -484,7 +532,7 @@
     entries = normalized;
     scan();
   };
-  window[key] = { version: 21, configure, scan: schedule, dispose() {
+  window[key] = { version: 24, configure, scan: schedule, dispose() {
     disposed = true;
     observer.disconnect();
     window.removeEventListener('keydown', handleMenuKey, true);

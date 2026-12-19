@@ -18,7 +18,7 @@ const FEATURES = [
   { id: 'antigravity', name: 'Antigravity', iconSrc: 'icons/antigravity.png' },
 ]
 const DEFAULT_MENU_ORDER = ['codex', 'droid', 'antigravity', 'dsh', 'paseo', 't3code', 'claude', 'zcode', 'workbuddy']
-// fontScript：应用拒绝调试端口，只提供字体并复制脚本给用户在 DevTools 中执行。
+// fontScript：应用拒绝调试端口，复制脚本给用户在 DevTools 中执行。
 const APPLICATIONS = {
   codex: { name: 'Codex', sidebarWidth: true, maxWidth: false, chatHeight: false, fontFamily: true, fontSize: true, merge: false, diff: false, changes: false, summary: true, terminal: true, fontScript: false, credits: false },
   antigravity: { name: 'Antigravity', sidebarWidth: true, sidebarMode: true, fontFamily: true, fontSize: true, terminal: true },
@@ -638,7 +638,7 @@ function renderApplicationPage(id) {
     if (id === 'dsh') {
       const effort = SelectControl({
         id: 'defaultReasoningEffort', label: '默认推理等级', value: settings.defaultReasoningEffort ?? 'xhigh', disabled,
-        options: ['low', 'medium', 'high', 'xhigh'].map(value => ({ value, label: value })),
+        options: [{ value: 'xhigh', label: '按模型自动选择' }, ...['low', 'medium', 'high'].map(value => ({ value, label: value }))],
         onChange: value => update('defaultReasoningEffort', value),
       })
       layoutList.appendChild(SettingRow('默认推理等级', 'defaultReasoningEffort', null, effort.node))
@@ -749,18 +749,15 @@ function renderApplicationPage(id) {
     fontList.appendChild(SettingRow('颜色', null, null, ...colorFields))
   }
   if (capability.fontScript) {
-    const scriptRow = el('div', 'setting-row')
-    const scriptLabel = el('label', 'setting-label')
-    scriptLabel.appendChild(el('span', 'setting-name', '字体脚本'))
-    scriptRow.appendChild(scriptLabel)
-    const copyButton = el('button', 'button secondary')
-    copyButton.type = 'button'
-    copyButton.title = 'Ctrl+Alt+I'
-    copyButton.innerHTML = `${icon('copy', 15)}<span>复制脚本</span>`
-    copyButton.disabled = disabled || !!errors.fontFamily
-    copyButton.addEventListener('click', () => { void copyFontScript(id) })
-    scriptRow.appendChild(copyButton)
-    fontList.appendChild(scriptRow)
+    for (const [title, endpoint] of [['字体脚本', 'font-script'], ['推理等级脚本', 'claude-effort-script']]) {
+      const copyButton = el('button', 'button secondary')
+      copyButton.type = 'button'
+      copyButton.title = 'Ctrl+Alt+I'
+      copyButton.innerHTML = `${icon('copy', 15)}<span>复制脚本</span>`
+      copyButton.disabled = disabled || (endpoint === 'font-script' && !!errors.fontFamily)
+      copyButton.addEventListener('click', () => { void copyClaudeScript(id, title, endpoint) })
+      fontList.appendChild(SettingRow(title, null, null, copyButton))
+    }
   }
   if (capability.terminal) {
     fontList.appendChild(SettingRow('终端跟随', null, null, Switch('终端跟随', settings.terminalFollow, disabled, value => update('terminalFollow', value))))
@@ -1318,11 +1315,11 @@ async function chooseExecutable(id) {
   }
 }
 
-async function copyFontScript(id) {
+async function copyClaudeScript(id, title, endpoint) {
   try {
-    const { script } = await api('font-script', { featureId: id, fontFamily: state.applications[id].fontFamily })
+    const { script } = await api(endpoint, { featureId: id, fontFamily: state.applications[id].fontFamily })
     await copyText(script)
-    state.notice = { text: `已复制字体脚本，请在 ${APPLICATIONS[id].name} 的开发者工具 Console 中粘贴执行。`, error: false }
+    state.notice = { text: `已复制${title}，请在 ${APPLICATIONS[id].name} 的开发者工具 Console 中粘贴执行。`, error: false }
   } catch (error) {
     state.notice = { text: messageOf(error), error: true }
   }
