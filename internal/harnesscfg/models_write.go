@@ -42,8 +42,8 @@ func (m *ModelsManager) Save(change ModelChange) error {
 				key := "magpie"
 				change.APIKey = &key
 			}
-			if source.harness == "pi" || source.harness == "opencode" {
-				// pi/opencode 以最后一条模型为模板。
+			if source.harness == "pi" {
+				// pi 以最后一条模型为模板。
 				if len(file.entries) > 0 {
 					old = file.entries[len(file.entries)-1].Clone()
 				} else {
@@ -84,7 +84,7 @@ func (m *ModelsManager) Save(change ModelChange) error {
 			entries = append(entries, next)
 		}
 		var baseURL *string
-		if source.harness == "dsh" || source.harness == "pi" || source.harness == "opencode" {
+		if source.harness == "dsh" || source.harness == "pi" {
 			address, err := apiAddress(change.Fields.BaseURL)
 			if err != nil {
 				return err
@@ -220,13 +220,6 @@ func (m *ModelsManager) retarget(source sourceConfig, action string, requested s
 	if source.harness == "droid" {
 		oldModel, _ := item.Get("model")
 		old.Set("id", "custom:"+fmt.Sprintf("%v", oldModel))
-	}
-	if source.harness == "opencode" {
-		if oldIDValue, ok := item.Get("id"); ok {
-			if _, isString := oldIDValue.(string); isString {
-				old.Set("id", nextID)
-			}
-		}
 	}
 	var provider *string
 	if value, ok := item.Get("provider"); ok {

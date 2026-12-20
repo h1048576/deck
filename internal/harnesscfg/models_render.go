@@ -60,7 +60,7 @@ func (m *ModelsManager) render(source sourceConfig, file *parsedFile, entries []
 		setModels := func() error {
 			values := make([]any, 0, len(entries))
 			for _, item := range entries {
-				values = append(values, stripReserved(item))
+				values = append(values, item)
 			}
 			return yamlMappingSet(providerNode, "models", values)
 		}
@@ -96,7 +96,7 @@ func (m *ModelsManager) render(source sourceConfig, file *parsedFile, entries []
 			if modelsValue != nil {
 				if sequence, ok := modelsValue.Value.(*ast.SequenceNode); ok && len(sequence.Values) > 0 {
 					targetColumn, targetLevel := subtreeIndent(sequence.Values[len(sequence.Values)-1])
-					grafted, err := graftYamlNode(stripReserved(last), targetColumn, targetLevel)
+					grafted, err := graftYamlNode(last, targetColumn, targetLevel)
 					if err != nil {
 						return "", err
 					}
@@ -128,12 +128,12 @@ func (m *ModelsManager) render(source sourceConfig, file *parsedFile, entries []
 			}
 			old := file.entries[*index]
 			next := entries[*index]
-			for _, key := range entryKeys(old) {
+			for _, key := range old.Keys() {
 				if !next.Has(key) {
 					yamlMappingDelete(item, key)
 				}
 			}
-			for _, key := range entryKeys(next) {
+			for _, key := range next.Keys() {
 				nextValue, _ := next.Get(key)
 				if oldValue, ok := old.Get(key); ok && jsonc.Canonical(normalizeValue(oldValue)) == jsonc.Canonical(normalizeValue(nextValue)) {
 					continue
@@ -164,80 +164,50 @@ func (m *ModelsManager) render(source sourceConfig, file *parsedFile, entries []
 			return "", err
 		}
 		location := file.location
-		if source.harness == "opencode" {
-			renamed := index != nil && !deleting && *index < len(file.entries) &&
-				mapKeyOf(file.entries[*index]) != mapKeyOf(entries[*index])
-			modelsRaw, modelsFound := doc.Get("provider", "proxy", "models")
-			_, modelsIsObj := modelsRaw.(*jsonc.Obj)
-			replaceMap := order != nil || renamed || !modelsFound || !modelsIsObj
-			var item *jsonc.Obj
-			if index == nil {
-				item = entries[len(entries)-1]
-			} else if deleting {
-				item = file.entries[*index]
-			} else {
-				item = entries[*index]
-			}
-			if replaceMap {
-				replacement := jsonc.NewObj()
-				for _, entry := range entries {
-					replacement.Set(mapKeyOf(entry), stripReserved(entry))
-				}
-				text, err = doc.Set(location, replacement, f)
-			} else if deleting {
-				text, err = doc.Delete(append(append([]any{}, location...), mapKeyOf(item)), f)
-			} else {
-				text, err = doc.Set(append(append([]any{}, location...), mapKeyOf(item)), stripReserved(item), f)
-			}
-			if err != nil {
-				return "", err
-			}
-		} else {
-			hasArray := false
-			switch source.harness {
-			case "claude":
-				if pickerRaw, ok := doc.Get("modelPicker"); ok {
-					if picker, ok := pickerRaw.(*jsonc.Obj); ok {
-						if optionsRaw, ok := picker.Get("options"); ok {
-							_, hasArray = optionsRaw.([]any)
-						}
+		hasArray := false
+		switch source.harness {
+		case "claude":
+			if pickerRaw, ok := doc.Get("modelPicker"); ok {
+				if picker, ok := pickerRaw.(*jsonc.Obj); ok {
+					if optionsRaw, ok := picker.Get("options"); ok {
+						_, hasArray = optionsRaw.([]any)
 					}
 				}
-			case "pi":
-				if providersRaw, ok := doc.Get("providers"); ok {
-					if providers, ok := providersRaw.(*jsonc.Obj); ok {
-						if proxyRaw, ok := providers.Get("proxy"); ok {
-							if proxy, ok := proxyRaw.(*jsonc.Obj); ok {
-								if modelsRaw, ok := proxy.Get("models"); ok {
-									_, hasArray = modelsRaw.([]any)
-								}
+			}
+		case "pi":
+			if providersRaw, ok := doc.Get("providers"); ok {
+				if providers, ok := providersRaw.(*jsonc.Obj); ok {
+					if proxyRaw, ok := providers.Get("proxy"); ok {
+						if proxy, ok := proxyRaw.(*jsonc.Obj); ok {
+							if modelsRaw, ok := proxy.Get("models"); ok {
+								_, hasArray = modelsRaw.([]any)
 							}
 						}
 					}
 				}
-			default:
-				if modelsRaw, ok := doc.Get("customModels"); ok {
-					_, hasArray = modelsRaw.([]any)
-				}
 			}
-			rewriteWhole := order != nil || !hasArray
-			switch {
-			case rewriteWhole:
-				values := make([]any, 0, len(entries))
-				for _, item := range entries {
-					values = append(values, stripReserved(item))
-				}
-				text, err = doc.Set(location, values, f)
-			case deleting:
-				text, err = doc.Delete(append(append([]any{}, location...), *index), f)
-			case index == nil:
-				text, err = doc.InsertArray(append(append([]any{}, location...), len(entries)), lastEntry(entries), f)
-			default:
-				text, err = doc.Set(append(append([]any{}, location...), *index), stripReserved(entries[*index]), f)
+		default:
+			if modelsRaw, ok := doc.Get("customModels"); ok {
+				_, hasArray = modelsRaw.([]any)
 			}
-			if err != nil {
-				return "", err
+		}
+		rewriteWhole := order != nil || !hasArray
+		switch {
+		case rewriteWhole:
+			values := make([]any, 0, len(entries))
+			for _, item := range entries {
+				values = append(values, item)
 			}
+			text, err = doc.Set(location, values, f)
+		case deleting:
+			text, err = doc.Delete(append(append([]any{}, location...), *index), f)
+		case index == nil:
+			text, err = doc.InsertArray(append(append([]any{}, location...), len(entries)), lastEntry(entries), f)
+		default:
+			text, err = doc.Set(append(append([]any{}, location...), *index), entries[*index], f)
+		}
+		if err != nil {
+			return "", err
 		}
 		if baseURL != nil {
 			updated, err := jsonc.ParseDoc(text)
@@ -245,9 +215,6 @@ func (m *ModelsManager) render(source sourceConfig, file *parsedFile, entries []
 				return "", err
 			}
 			baseLocation := []any{"providers", "proxy", "baseUrl"}
-			if source.harness == "opencode" {
-				baseLocation = []any{"provider", "proxy", "options", "baseURL"}
-			}
 			text, err = updated.Set(baseLocation, *baseURL, f)
 			if err != nil {
 				return "", err
@@ -268,10 +235,7 @@ func (m *ModelsManager) render(source sourceConfig, file *parsedFile, entries []
 				return "", err
 			}
 			entryLocation := append(append([]any{}, rendered.location...), position)
-			if source.harness == "opencode" {
-				entryLocation = append(append([]any{}, rendered.location...), mapKeyOf(item))
-			}
-			text, err = updated.Set(entryLocation, stripReserved(orderedItem), f)
+			text, err = updated.Set(entryLocation, orderedItem, f)
 			if err != nil {
 				return "", err
 			}
@@ -306,21 +270,12 @@ func lastEntry(entries []*jsonc.Obj) *jsonc.Obj {
 	if len(entries) == 0 {
 		return jsonc.NewObj()
 	}
-	return stripReserved(entries[len(entries)-1])
-}
-
-func mapKeyOf(item *jsonc.Obj) string {
-	if value, ok := item.Get(ReservedMapKey); ok {
-		if text, ok := value.(string); ok {
-			return text
-		}
-	}
-	return ""
+	return entries[len(entries)-1]
 }
 
 func sameKeyOrder(a, b *jsonc.Obj) bool {
-	aKeys := entryKeys(a)
-	bKeys := entryKeys(b)
+	aKeys := a.Keys()
+	bKeys := b.Keys()
 	if len(aKeys) != len(bKeys) {
 		return false
 	}

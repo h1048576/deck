@@ -19,7 +19,7 @@ const modelsUsage = `模型管理：与桌面版 Models 的一键操作使用相
   deck-cli models delete <模型ID> [--json]
   deck-cli models update <原模型ID> <新模型ID> [--json]
 
-范围：Claude、Droid、DSH、pi、OpenCode 的模型配置。
+范围：Claude、Droid、DSH、pi 的模型配置。
   add     复制各配置的最后一条模型，替换模型 ID 和名称；已存在则跳过。
   delete  删除匹配模型；所有配置均未匹配时返回失败。
   update  替换原模型 ID，保留原有连接等配置；新 ID 已存在时返回失败。

@@ -3,7 +3,6 @@ package harnesscfg
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,10 +15,6 @@ import (
 
 	"deck/internal/jsonc"
 )
-
-// ReservedKey carries the opencode map key inside a model entry (the
-// original uses a Symbol; JSON never sees this key because writes strip it).
-const ReservedMapKey = "\x00id"
 
 const DefaultModelBaseURL = "http://127.0.0.1:3425"
 
@@ -142,62 +137,19 @@ type fileChange struct {
 var oneMSuffix = regexp.MustCompile(`(?i)\[1m\]`)
 
 var modelKeyOrderMap = map[string][]string{
-	"claude":   {"model", "label", "description"},
-	"droid":    {"model", "id", "baseUrl", "apiKey", "provider", "displayName"},
-	"dsh":      {"id", "name", "reasoningEfforts"},
-	"pi":       {"id", "name", "reasoning", "contextWindow"},
-	"opencode": {"name"},
-}
-
-func entryKeys(item *jsonc.Obj) []string {
-	keys := item.Keys()
-	out := make([]string, 0, len(keys))
-	for _, key := range keys {
-		if key == ReservedMapKey {
-			continue
-		}
-		out = append(out, key)
-	}
-	return out
-}
-
-func stripReserved(item *jsonc.Obj) *jsonc.Obj {
-	out := item.Clone()
-	out.Delete(ReservedMapKey)
-	return out
+	"claude": {"model", "label", "description"},
+	"droid":  {"model", "id", "baseUrl", "apiKey", "provider", "displayName"},
+	"dsh":    {"id", "name", "reasoningEfforts"},
+	"pi":     {"id", "name", "reasoning", "contextWindow"},
 }
 
 func entryRevision(item *jsonc.Obj) string {
-	payload, _ := item.Get(ReservedMapKey)
-	encoded := "null"
-	if payload != nil {
-		if text, ok := payload.(string); ok {
-			encoded = quoteJSON(text)
-		} else {
-			encoded = fmt.Sprintf("%v", payload)
-		}
-	}
-	sum := sha256.Sum256([]byte("[" + encoded + "," + jsonc.Canonical(item) + "]"))
+	sum := sha256.Sum256([]byte(jsonc.Canonical(item)))
 	return hex.EncodeToString(sum[:])
-}
-
-func quoteJSON(text string) string {
-	var out strings.Builder
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	_ = encoder.Encode(text)
-	return strings.TrimSuffix(out.String(), "\n")
 }
 
 func modelID(harness string, item *jsonc.Obj) string {
 	switch harness {
-	case "opencode":
-		if value, ok := item.Get(ReservedMapKey); ok {
-			if text, ok := value.(string); ok {
-				return text
-			}
-		}
-		return ""
 	case "dsh", "pi":
 		if value, ok := item.Get("id"); ok {
 			if text, ok := value.(string); ok {
@@ -321,7 +273,6 @@ func (m *ModelsManager) sourceFiles() ([]sourceConfig, error) {
 	}
 	extra := []sourceConfig{
 		{id: "pi", harness: "pi", path: filepath.Join(m.home, ".pi", "agent", "models.json"), label: "proxy", provider: "proxy"},
-		{id: "opencode", harness: "opencode", path: filepath.Join(m.home, ".config", "opencode", "opencode.json"), label: "proxy", provider: "proxy"},
 	}
 	dsh := sourceConfig{id: "dsh", harness: "dsh", path: m.dshPath("desktop"), label: "dsh"}
 	return append([]sourceConfig{claude, droid, dsh}, extra...), nil
@@ -457,76 +408,40 @@ func (m *ModelsManager) parseFile(source sourceConfig, file fileState) (*parsedF
 		return nil, err
 	}
 	switch source.harness {
-	case "pi", "opencode":
-		location := []any{"providers", "proxy", "models"}
-		lookupKey := "providers"
-		if source.harness == "opencode" {
-			location = []any{"provider", "proxy", "models"}
-			lookupKey = "provider"
-		}
-		providerRaw, _ := root.Get(lookupKey)
-		provider, ok := providerRaw.(*jsonc.Obj)
+	case "pi":
+		providersRaw, _ := root.Get("providers")
+		providers, ok := providersRaw.(*jsonc.Obj)
 		if !ok {
 			return nil, fmt.Errorf("尚未配置 proxy 模型提供商")
 		}
-		proxyRaw, _ := provider.Get("proxy")
+		proxyRaw, _ := providers.Get("proxy")
 		proxy, ok := proxyRaw.(*jsonc.Obj)
 		if !ok {
 			return nil, fmt.Errorf("尚未配置 proxy 模型提供商")
 		}
 		baseURL := DefaultModelBaseURL
 		entries := []*jsonc.Obj{}
-		if source.harness == "pi" {
-			modelsRaw, has := proxy.Get("models")
-			if !has {
-				modelsRaw = []any{}
-			}
-			list, ok := modelsRaw.([]any)
+		modelsRaw, has := proxy.Get("models")
+		if !has {
+			modelsRaw = []any{}
+		}
+		list, ok := modelsRaw.([]any)
+		if !ok {
+			return nil, fmt.Errorf("pi models 须为模型对象列表")
+		}
+		for _, item := range list {
+			obj, ok := item.(*jsonc.Obj)
 			if !ok {
 				return nil, fmt.Errorf("pi models 须为模型对象列表")
 			}
-			for _, item := range list {
-				obj, ok := item.(*jsonc.Obj)
-				if !ok {
-					return nil, fmt.Errorf("pi models 须为模型对象列表")
-				}
-				entries = append(entries, obj)
-			}
-			if value, ok := proxy.Get("baseUrl"); ok {
-				if text, ok := value.(string); ok && text != "" {
-					baseURL = text
-				}
-			}
-		} else {
-			modelsRaw, has := proxy.Get("models")
-			if !has {
-				modelsRaw = jsonc.NewObj()
-			}
-			models, ok := modelsRaw.(*jsonc.Obj)
-			if !ok {
-				return nil, fmt.Errorf("opencode models 须为以模型 ID 为键的对象")
-			}
-			for _, key := range models.Keys() {
-				value, _ := models.Get(key)
-				obj, ok := value.(*jsonc.Obj)
-				if !ok {
-					return nil, fmt.Errorf("opencode models 须为以模型 ID 为键的对象")
-				}
-				entry := obj.Clone()
-				entry.Set(ReservedMapKey, key)
-				entries = append(entries, entry)
-			}
-			if optionsRaw, ok := proxy.Get("options"); ok {
-				if options, ok := optionsRaw.(*jsonc.Obj); ok {
-					if value, ok := options.Get("baseURL"); ok {
-						if text, ok := value.(string); ok && text != "" {
-							baseURL = text
-						}
-					}
-				}
+			entries = append(entries, obj)
+		}
+		if value, ok := proxy.Get("baseUrl"); ok {
+			if text, ok := value.(string); ok && text != "" {
+				baseURL = text
 			}
 		}
-		return &parsedFile{file: file, entries: entries, location: location, baseURL: baseURL}, nil
+		return &parsedFile{file: file, entries: entries, location: []any{"providers", "proxy", "models"}, baseURL: baseURL}, nil
 	}
 	// claude / droid
 	if source.harness == "claude" {
@@ -756,7 +671,7 @@ func (m *ModelsManager) Detail(input any) (ModelDetail, error) {
 		if value, ok := item.Get("reasoningEfforts"); ok {
 			fields.ReasoningEfforts = jsonc.Plain(value)
 		}
-	case "pi", "opencode":
+	case "pi":
 		baseURL := file.baseURL
 		fields.BaseURL = &baseURL
 	}
@@ -829,21 +744,6 @@ func (m *ModelsManager) Preview(id any) (ModelDocument, error) {
 		providers.Set("proxy", proxy)
 		root := jsonc.NewObj()
 		root.Set("providers", providers)
-		value = root
-	default: // opencode
-		models := jsonc.NewObj()
-		for _, item := range file.entries {
-			key, _ := item.Get(ReservedMapKey)
-			if text, ok := key.(string); ok {
-				models.Set(text, stripReserved(item))
-			}
-		}
-		proxy := jsonc.NewObj()
-		proxy.Set("models", models)
-		provider := jsonc.NewObj()
-		provider.Set("proxy", proxy)
-		root := jsonc.NewObj()
-		root.Set("provider", provider)
 		value = root
 	}
 	return ModelDocument{Paths: paths, Content: jsonc.Pretty(value)}, nil
@@ -928,16 +828,6 @@ func (m *ModelsManager) model(harness string, fields ModelFields, old *jsonc.Obj
 			}
 			set("reasoningEfforts", fields.ReasoningEfforts)
 		}
-	default: // opencode
-		next.Set(ReservedMapKey, model)
-		set("name", strings.TrimSpace(fields.Name))
-		if oldID, ok := old.Get("id"); ok {
-			if text, ok := oldID.(string); ok {
-				if mapKey, _ := old.Get(ReservedMapKey); fmt.Sprintf("%v", mapKey) == text {
-					next.Set("id", model)
-				}
-			}
-		}
 	}
 	return next, nil
 }
@@ -952,15 +842,12 @@ func (m *ModelsManager) ordered(harness string, item *jsonc.Obj) *jsonc.Obj {
 		}
 	}
 	for _, key := range item.Keys() {
-		if key == ReservedMapKey || seen[key] {
+		if seen[key] {
 			continue
 		}
 		if value, ok := item.Get(key); ok {
 			next.Set(key, value)
 		}
-	}
-	if value, ok := item.Get(ReservedMapKey); ok {
-		next.Set(ReservedMapKey, value)
 	}
 	return next
 }

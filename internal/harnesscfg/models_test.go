@@ -35,7 +35,7 @@ func TestModelsClaudeSaveAndComments(t *testing.T) {
 	writeFile(t, filepath.Join(home, ".claude", "settings.json"), claudeSettings)
 	m := NewModelsManager(home, filepath.Join(home, "backups"))
 	inv := m.Inventory()
-	if len(inv.Sources) < 5 {
+	if len(inv.Sources) < 4 {
 		t.Fatalf("sources = %d", len(inv.Sources))
 	}
 	var claudeSource *ModelSource
@@ -159,13 +159,12 @@ func TestModelsDroidCopyAndBatch(t *testing.T) {
 	writeFile(t, filepath.Join(home, ".dsh", "profiles", "desktop", "cordis.patch.yml"), dshYamlDoc)
 	writeFile(t, filepath.Join(home, ".dsh", "profiles", "web", "cordis.patch.yml"), dshYamlDoc)
 	writeFile(t, filepath.Join(home, ".pi", "agent", "models.json"), "{\n \"providers\": { \"proxy\": { \"models\": [] } }\n}")
-	writeFile(t, filepath.Join(home, ".config", "opencode", "opencode.json"), "{\n \"provider\": { \"proxy\": { \"models\": {} } }\n}")
 	m := NewModelsManager(home, filepath.Join(home, "backups"))
 	result, err := m.Batch(ModelBatchChange{Action: "replace", Model: "brand-new", OriginalModel: "droid-old"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Changed != 1 || result.Skipped != 4 {
+	if result.Changed != 1 || result.Skipped != 3 {
 		t.Fatalf("batch = %+v", result)
 	}
 	text, _ := os.ReadFile(filepath.Join(home, ".factory", "settings.json"))
@@ -238,49 +237,6 @@ func TestModelsDshYamlLifecycle(t *testing.T) {
 	for i := range inv.Sources {
 		if inv.Sources[i].ID == "dsh:custom-gate" && len(inv.Sources[i].Models) != 2 {
 			t.Fatalf("dsh append failed: %d", len(inv.Sources[i].Models))
-		}
-	}
-}
-
-func TestModelsOpencodeObjectForm(t *testing.T) {
-	home := t.TempDir()
-	writeFile(t, filepath.Join(home, ".config", "opencode", "opencode.json"), `{
-  "$schema": "https://opencode.ai/config.json",
-  "provider": {
-    "proxy": {
-      "options": { "baseURL": "http://127.0.0.1:3425" },
-      "models": {
-        "legacy": { "name": "Legacy" }
-      }
-    }
-  }
-}`)
-	m := NewModelsManager(home, filepath.Join(home, "backups"))
-	inv := m.Inventory()
-	var source *ModelSource
-	for i := range inv.Sources {
-		if inv.Sources[i].Harness == "opencode" {
-			source = &inv.Sources[i]
-		}
-	}
-	if source == nil || len(source.Models) != 1 || source.Models[0].Model != "legacy" {
-		t.Fatalf("opencode source = %+v", source)
-	}
-	change := ModelChange{
-		SourceID: source.ID,
-		Fields:   ModelFields{Model: "fresh", Name: "Fresh", BaseURL: &source.BaseURL},
-	}
-	if err := m.Save(change); err != nil {
-		t.Fatal(err)
-	}
-	text, _ := os.ReadFile(filepath.Join(home, ".config", "opencode", "opencode.json"))
-	if !strings.Contains(string(text), `"fresh"`) || !strings.Contains(string(text), "$schema") {
-		t.Fatalf("opencode save failed:\n%s", text)
-	}
-	inv = m.Inventory()
-	for i := range inv.Sources {
-		if inv.Sources[i].Harness == "opencode" && len(inv.Sources[i].Models) != 2 {
-			t.Fatalf("opencode append failed")
 		}
 	}
 }

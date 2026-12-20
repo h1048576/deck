@@ -77,6 +77,6 @@ export function displayHarnessPath(path) {
   if (!path) return path
   const normalized = path.split('\\').join('/')
   if (/(?:^|\/)\.claude\.json$/i.test(normalized)) return '~/.claude.json'
-  const match = normalized.match(/(?:^|\/)(\.(?:claude|factory|codex|agents|dsh|pi|config\/opencode)(?:\/.*)?$)/i)
+  const match = normalized.match(/(?:^|\/)(\.(?:claude|factory|codex|agents|dsh|pi)(?:\/.*)?$)/i)
   return match ? `~/${match[1]}` : normalized
 }

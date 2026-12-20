@@ -4,8 +4,8 @@ import { api, messageOf } from './api.js'
 import { agentsResource, modelsResource, mcpsResource, displayHarnessPath } from './resources.js'
 import { ModelEditorDialog, McpEditorDialog, ModelBatchDialog, ModelDialog, DEFAULT_MODEL_BASE_URL } from './dialogs.js'
 
-const MODEL_HARNESSES = ['claude', 'droid', 'dsh', 'pi', 'opencode']
-const MODEL_PATHS = { claude: '~/.claude/settings.json', droid: '~/.factory/settings.json', dsh: '~/.dsh/profiles/{desktop,web}/cordis.patch.yml', pi: '~/.pi/agent/models.json', opencode: '~/.config/opencode/opencode.json' }
+const MODEL_HARNESSES = ['claude', 'droid', 'dsh', 'pi']
+const MODEL_PATHS = { claude: '~/.claude/settings.json', droid: '~/.factory/settings.json', dsh: '~/.dsh/profiles/{desktop,web}/cordis.patch.yml', pi: '~/.pi/agent/models.json' }
 const MCP_IDS = ['claude', 'codex']
 const MCP_PATHS = { claude: '~/.claude.json', codex: '~/.codex/config.toml' }
 
