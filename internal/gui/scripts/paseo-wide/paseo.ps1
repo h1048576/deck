@@ -323,6 +323,10 @@ body * {
     width: $safeWidth !important;
     max-width: $safeMaxWidth !important;
 }
+
+[data-testid^="worktree-setup-callout-"] {
+    display: none !important;
+}
 $hiddenUiCss
 "@
 
