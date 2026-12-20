@@ -126,6 +126,36 @@ func dshInjection(s settings.DroidSettings) string {
         }
       });
       const observedContents = new WeakSet();
+      // 右侧会话面板停靠时，让内容列和输入框在侧栏与面板之间居中。
+      window.__wideDshPanelResizeObserver?.disconnect();
+      const panelResizeObserver = new ResizeObserver(() => syncPanelInset());
+      const observedPanelParts = new WeakSet();
+      const syncPanelInset = () => {
+        for (const content of document.querySelectorAll('[data-conversation-content]:not([data-conversation-variant="embedded"])')) {
+          const scroll = content.querySelector('[data-conversation-scroll]');
+          const panel = content.querySelector('[data-session-panel="docked"]');
+          if (scroll && !observedPanelParts.has(scroll)) {
+            observedPanelParts.add(scroll);
+            panelResizeObserver.observe(scroll, {box: 'border-box'});
+          }
+          if (panel && !observedPanelParts.has(panel)) {
+            observedPanelParts.add(panel);
+            panelResizeObserver.observe(panel);
+          }
+          let inset = 0;
+          if (scroll && panel) {
+            const panelRect = panel.getBoundingClientRect();
+            const scrollRect = scroll.getBoundingClientRect();
+            const visible = panelRect.width > 0 && panelRect.height > 0 && getComputedStyle(panel).visibility !== 'hidden';
+            if (visible) inset = Math.round(Math.max(0, Math.min(scrollRect.width / 2, scrollRect.right - panelRect.left)));
+          }
+          const value = inset > 0 ? inset + 'px' : '';
+          if (content.style.getPropertyValue('--dsh-chat-end-inset') !== value || (value && content.style.getPropertyPriority('--dsh-chat-end-inset') !== 'important')) {
+            if (value) content.style.setProperty('--dsh-chat-end-inset', value, 'important');
+            else content.style.removeProperty('--dsh-chat-end-inset');
+          }
+        }
+      };
       // 原生框架将三列宽度写到内联样式；只替换左列，随原生渲染同步中列和右列。
       const syncLayout = () => {
         for (const content of document.querySelectorAll('[data-conversation-content]')) {
@@ -145,18 +175,31 @@ func dshInjection(s settings.DroidSettings) string {
         }
       };
       window.__wideDshLayoutObserver?.disconnect();
+      const panelSelector = '[data-chat-aside], [data-session-panel], [data-conversation-content], [data-conversation-scroll]';
       const observer = new MutationObserver(records => {
-        const layoutChanged = records.some(record => {
-          if (record.type === 'attributes') return record.target.hasAttribute('data-wide-dsh-frame');
-          return Array.from(record.addedNodes).some(node => node instanceof Element &&
-            (node.matches('[data-rightbar-col], [data-conversation-content]') || node.querySelector('[data-rightbar-col], [data-conversation-content]')));
-        });
+        let layoutChanged = false;
+        let panelChanged = false;
+        for (const record of records) {
+          if (record.type === 'attributes') {
+            if (record.attributeName === 'data-session-panel') panelChanged = true;
+            else if (record.target.hasAttribute('data-wide-dsh-frame')) layoutChanged = true;
+            continue;
+          }
+          const nodes = Array.from(record.addedNodes).concat(Array.from(record.removedNodes));
+          if (nodes.some(node => node instanceof Element &&
+            (node.matches('[data-rightbar-col], [data-conversation-content]') || node.querySelector('[data-rightbar-col], [data-conversation-content]')))) layoutChanged = true;
+          if (nodes.some(node => node instanceof Element &&
+            (node.matches(panelSelector) || node.querySelector(panelSelector)))) panelChanged = true;
+        }
         if (layoutChanged) syncLayout();
+        if (panelChanged) syncPanelInset();
       });
-      observer.observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['style']});
+      observer.observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'data-session-panel']});
       window.__wideDshLayoutObserver = observer;
       window.__wideDshContentResizeObserver = contentResizeObserver;
+      window.__wideDshPanelResizeObserver = panelResizeObserver;
       syncLayout();
+      syncPanelInset();
       return true;
     };
     if (document.documentElement) return apply();
