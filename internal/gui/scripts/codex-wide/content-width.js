@@ -6,6 +6,12 @@
   const property = '--deck-codex-pane-width';
   const requestedProperty = '--deck-codex-requested-width-px';
   const panes = new Set();
+  const panelSelector = '[data-summary-panel-variant="summary"]';
+  const toggleSelector = '[data-thread-summary-panel-toggle]';
+  const scrollSelector = '.thread-scroll-container';
+  const trackedSelector = [selector, panelSelector, toggleSelector, scrollSelector].join(', ');
+  let summaryParts = new Set();
+  let shifted = new Set();
   let frame = 0;
 
   const effectiveZoom = (element) => {
@@ -40,8 +46,46 @@
       if (pane.style.getPropertyValue(requestedProperty) !== pixels) pane.style.setProperty(requestedProperty, pixels);
     }
   };
+  const centerPinnedSummary = () => {
+    const parts = new Set();
+    const active = new Set();
+    for (const panel of document.querySelectorAll(panelSelector)) {
+      const page = panel.closest('[data-app-shell-page-surface]') || document;
+      if (!page.querySelector(toggleSelector + '[aria-pressed="true"]')) continue;
+      const thread = panel.closest('[data-codex-composer-reference-drop-target]');
+      const scroll = thread?.querySelector(scrollSelector);
+      if (!scroll) continue;
+      parts.add(panel);
+      parts.add(scroll);
+      const box = panel.getBoundingClientRect();
+      if (!box.width || !box.height || getComputedStyle(panel).visibility === 'hidden') continue;
+      const area = scroll.getBoundingClientRect();
+      // 只扣除覆盖在对话区内的部分，原生布局已留出的空间不重复计入。
+      const right = box.left >= area.left + area.width / 2;
+      const overlap = right ? area.right - box.left : box.right - area.left;
+      if (overlap <= 0 || overlap > area.width / 2) continue;
+      // 消息和输入框共用原生偏移量。写在滚动容器上，保留上层由 Codex 管理的值。
+      const offset = (right ? -1 : 1) * overlap / (2 * effectiveZoom(scroll)) + 'px';
+      if (scroll.style.getPropertyValue('--thread-content-x') !== offset) {
+        scroll.style.setProperty('--thread-content-x', offset);
+      }
+      active.add(scroll);
+    }
+    for (const scroll of shifted) {
+      if (!active.has(scroll)) scroll.style.removeProperty('--thread-content-x');
+    }
+    shifted = active;
+    for (const part of summaryParts) {
+      if (!parts.has(part)) resizeObserver.unobserve(part);
+    }
+    for (const part of parts) {
+      if (!summaryParts.has(part)) resizeObserver.observe(part);
+    }
+    summaryParts = parts;
+  };
   const resizeObserver = new ResizeObserver((entries) => {
-    entries.forEach(({ target }) => update(target));
+    for (const { target } of entries) if (panes.has(target)) update(target);
+    centerPinnedSummary();
   });
   const scan = () => {
     frame = 0;
@@ -61,21 +105,25 @@
       }
       update(pane);
     }
+    centerPinnedSummary();
   };
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(scan);
   };
-  const relevant = (node) => node instanceof Element && (node.matches(selector) || !!node.querySelector(selector));
+  const relevant = (node) => node instanceof Element && (node.matches(trackedSelector) || !!node.querySelector(trackedSelector));
   const observer = new MutationObserver((records) => {
-    if (records.some((record) => record.type === 'attributes'
-      ? relevant(record.target)
-      : [...record.addedNodes, ...record.removedNodes].some(relevant))) schedule();
+    if (records.some((record) => {
+      if (record.type === 'childList') return [...record.addedNodes, ...record.removedNodes].some(relevant);
+      if (record.attributeName === 'aria-pressed') return record.target.matches(toggleSelector);
+      return record.attributeName === 'data-summary-panel-variant' || relevant(record.target);
+    })) schedule();
   });
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['class', 'style', 'data-app-shell-focus-area', 'data-app-shell-main-content-layout'],
+    attributeFilter: ['class', 'style', 'data-app-shell-focus-area', 'data-app-shell-main-content-layout',
+      'data-summary-panel-variant', 'aria-pressed', 'hidden'],
   });
   window.addEventListener('resize', schedule);
   window[key] = {
@@ -84,6 +132,7 @@
       resizeObserver.disconnect();
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', schedule);
+      shifted.forEach(scroll => scroll.style.removeProperty('--thread-content-x'));
       panes.forEach((pane) => {
         pane.style.removeProperty(property);
         pane.style.removeProperty(requestedProperty);

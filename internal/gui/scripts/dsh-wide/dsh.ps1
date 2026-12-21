@@ -15,6 +15,7 @@
     [int]$FontWeight = 300,
     [ValidateRange(1024, 65535)]
     [int]$Port = 9335,
+    [ValidateSet(0, 1)][int]$ExitOnClose = 1,
     [switch]$Normal
 )
 
@@ -79,7 +80,10 @@ try {
         if ($env:WIDE_PROGRESS_STREAM -eq '1') { [Console]::WriteLine("[DSH Wide] 正在启动 DeepSeek Harness（CDP 端口 $Port）…") }
         else { Write-Host "[DSH Wide] 正在启动 DeepSeek Harness（CDP 端口 $Port）…" }
     }
-    Start-Process @launch | Out-Null
+    $applicationProcess = Start-Process @launch -PassThru
+    if ($ExitOnClose) {
+        & (Join-Path $PSScriptRoot '../watch-close.ps1') -ApplicationId dsh -WindowProcessId $applicationProcess.Id
+    }
     # 样式注入及刷新、新窗口的持续守护由 wide 主进程处理。
     exit 0
 } catch {

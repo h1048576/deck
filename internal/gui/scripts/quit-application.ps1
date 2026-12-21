@@ -4,12 +4,14 @@
     [ValidateSet('', 'codex', 'droid', 'zcode', 't3code', 'workbuddy', 'dsh', 'paseo', 'claude', 'antigravity')]
     [string]$ApplicationId = '',
     [string]$RendererPath,
-    [int]$ProtectedProcessId
+    [int]$ProtectedProcessId,
+    [Diagnostics.Process]$ClosedProcess
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'application-processes.ps1')
 $scope = Get-WideApplicationScope $ExecutablePath $ApplicationId
+$installPrefix = [IO.Path]::GetDirectoryName($scope.Executable) + '\'
 $tracked = @{}
 $stopFailures = @{}
 
@@ -26,6 +28,11 @@ function Get-OwnedProcesses {
     foreach ($processInfo in $snapshot) {
         if ($excluded.ContainsKey($processInfo.ProcessId)) { continue }
         $sameApplication = Test-WideApplicationExecutable $scope $processInfo.ExecutablePath
+        if ($ClosedProcess) {
+            # 自动退出只从本次启动的主进程向下查找，不匹配其他实例。
+            $sameApplication = $sameApplication -and $processInfo.ProcessId -eq $ClosedProcess.Id -and
+                !$ClosedProcess.HasExited -and [Math]::Abs(($processInfo.CreationDate.ToUniversalTime() - $ClosedProcess.StartTime.ToUniversalTime()).Ticks) -lt 10
+        }
         # 仅停止使用 wide 专属 Renderer 启动的 CodexHost 监管器。
         $sameHost = $RendererPath -and $processInfo.Name -match '^(powershell|pwsh|node|codexhost)\.exe$' -and
             $processInfo.CommandLine -match '(?i)codexhost' -and
@@ -38,6 +45,8 @@ function Get-OwnedProcesses {
         foreach ($processInfo in $snapshot) {
             if (-not $excluded.ContainsKey($processInfo.ProcessId) -and -not $owned.ContainsKey($processInfo.ProcessId) -and $owned.ContainsKey($processInfo.ParentProcessId) -and
                 $processInfo.CreationDate -ge $owned[$processInfo.ParentProcessId].CreationDate) {
+                # 自动退出仅清理应用自带的子进程，保留用户从应用内打开的外部程序。
+                if ($ClosedProcess -and !"$($processInfo.ExecutablePath)".StartsWith($installPrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
                 $owned[$processInfo.ProcessId] = $processInfo
                 $changed = $true
             }
@@ -66,6 +75,13 @@ function Stop-OwnedProcess([object]$ProcessInfo) {
 
 $running = @(Get-OwnedProcesses)
 if ($running.Count -eq 0) { exit 0 }
+
+if ($ClosedProcess) {
+    # 用户已经关过窗口，不再发送 CloseMainWindow。枚举进程期间重新显示则取消退出。
+    if ($ClosedProcess.HasExited -or [Wide.CloseWatcher]::State($ClosedProcess.Id) -ne 0) { return }
+    foreach ($processInfo in $running) { Stop-OwnedProcess $processInfo }
+    return
+}
 
 # 先停专属监管器，避免桌面应用退出后被自动重新拉起。
 if ($RendererPath) {

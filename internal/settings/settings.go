@@ -26,9 +26,9 @@ const (
 	Antigravity FeatureId = "antigravity"
 )
 
-var DefaultMenuOrder = []FeatureId{Codex, Droid, Antigravity, Dsh, Paseo, T3code, Claude, Zcode, Workbuddy}
+var DefaultMenuOrder = []FeatureId{Codex, Antigravity, Dsh, Paseo, T3code, Droid, Claude, Zcode, Workbuddy}
 
-const MenuOrderVersion = 8
+const MenuOrderVersion = 9
 const ApplicationPortsVersion = 1
 const FontDefaultsVersion = 1
 const InstallCacheMs = 60000
@@ -45,22 +45,22 @@ type DroidSettings struct {
 	Width        string `json:"width"`
 	SidebarWidth string `json:"sidebarWidth"`
 	// SidebarMode 控制左侧栏会话条目密度：normal 或 compact。
-	SidebarMode       string `json:"sidebarMode"`
-	MaxWidth          string `json:"maxWidth"`
-	ChatHeight        string `json:"chatHeight"`
-	FontFamily        string `json:"fontFamily"`
-	FontSize          int    `json:"fontSize"`
-	FontWeight        int    `json:"fontWeight"`
-	BoldFontWeight    int    `json:"boldFontWeight"`
-	LineHeightPercent int    `json:"lineHeightPercent,omitempty"`
-	BackgroundColor   string `json:"backgroundColor"`
-	ForegroundColor   string `json:"foregroundColor"`
-	TerminalFollow    bool   `json:"terminalFollow"`
-	HideLocalMerge    bool   `json:"hideLocalMerge"`
-	HideGitDiff       bool   `json:"hideGitDiff"`
-	Port              int    `json:"port"`
-	ExecutablePath    string `json:"executablePath"`
-	HideChanges       bool   `json:"hideChanges"`
+	SidebarMode     string `json:"sidebarMode"`
+	MaxWidth        string `json:"maxWidth"`
+	ChatHeight      string `json:"chatHeight"`
+	FontFamily      string `json:"fontFamily"`
+	FontSize        int    `json:"fontSize"`
+	FontWeight      int    `json:"fontWeight"`
+	BoldFontWeight  int    `json:"boldFontWeight"`
+	BackgroundColor string `json:"backgroundColor"`
+	ForegroundColor string `json:"foregroundColor"`
+	TerminalFollow  bool   `json:"terminalFollow"`
+	HideLocalMerge  bool   `json:"hideLocalMerge"`
+	HideGitDiff     bool   `json:"hideGitDiff"`
+	Port            int    `json:"port"`
+	ExecutablePath  string `json:"executablePath"`
+	ExitOnClose     *bool  `json:"exitOnClose,omitempty"`
+	HideChanges     bool   `json:"hideChanges"`
 	// HideBigModel 隐藏 ZCode 模型设置中的 BigModel 入口及其详情。
 	HideBigModel   bool `json:"hideBigModel"`
 	PreventSummary bool `json:"preventSummary"`
@@ -343,15 +343,20 @@ func ApplicationsInOrder() []FeatureId { return append([]FeatureId(nil), Default
 func DefaultApplications() map[FeatureId]DroidSettings {
 	ports := DefaultPorts()
 	base := func(id FeatureId) DroidSettings {
-		return DroidSettings{
+		s := DroidSettings{
 			Width: "70vw", SidebarWidth: "15vw", SidebarMode: "normal", MaxWidth: "90rem", ChatHeight: "80px",
 			FontFamily: "Maple Mono NF CN", FontSize: 17, FontWeight: 300, BoldFontWeight: 700, TerminalFollow: true,
-			LineHeightPercent: 100, BackgroundColor: "#111111", ForegroundColor: "#F0F0F0",
+			BackgroundColor: "#111111", ForegroundColor: "#F0F0F0",
 			ShowWorkbuddyCredits:   Applications[id].Credits,
 			HiddenModelPatterns:    []string{},
 			DefaultReasoningEffort: "native",
 			Port:                   ports[id],
 		}
+		if id == Codex || id == Dsh {
+			enabled := true
+			s.ExitOnClose = &enabled
+		}
+		return s
 	}
 	return map[FeatureId]DroidSettings{
 		Codex: func() DroidSettings {
@@ -486,9 +491,6 @@ func SettingsErrors(v DroidSettings) map[string]string {
 	if v.FontWeight < 100 || v.FontWeight > 1000 {
 		errors["fontWeight"] = "字重须为 100–1000 的整数"
 	}
-	if v.LineHeightPercent <= 0 || v.LineHeightPercent%5 != 0 {
-		errors["lineHeightPercent"] = "行高须为正整数，且为 5% 的倍数"
-	}
 	if !validStyleColor.MatchString(v.BackgroundColor) {
 		errors["backgroundColor"] = "背景须为六位十六进制颜色，例如 #111111"
 	}
@@ -553,9 +555,6 @@ func ParseSettings(input map[string]any, id FeatureId) (DroidSettings, error) {
 	if _, ok := input["boldFontWeight"]; !ok {
 		input["boldFontWeight"] = float64(fallback.BoldFontWeight)
 	}
-	if _, ok := input["lineHeightPercent"]; !ok {
-		input["lineHeightPercent"] = float64(fallback.LineHeightPercent)
-	}
 	if _, ok := input["sidebarWidth"]; !ok {
 		input["sidebarWidth"] = fallback.SidebarWidth
 	}
@@ -572,6 +571,16 @@ func ParseSettings(input map[string]any, id FeatureId) (DroidSettings, error) {
 		input["defaultReasoningEffort"] = fallback.DefaultReasoningEffort
 	}
 	var value DroidSettings
+	if fallback.ExitOnClose != nil {
+		value.ExitOnClose = fallback.ExitOnClose
+		if raw, exists := input["exitOnClose"]; exists {
+			enabled, ok := raw.(bool)
+			if !ok {
+				return DroidSettings{}, fmt.Errorf("设置 exitOnClose 的类型无效")
+			}
+			value.ExitOnClose = &enabled
+		}
+	}
 	if id == Zcode || id == T3code {
 		value.HideBigModel, _ = input["hideBigModel"].(bool)
 	}
@@ -603,7 +612,6 @@ func ParseSettings(input map[string]any, id FeatureId) (DroidSettings, error) {
 		{"fontSize", "number", nil, &value.FontSize, nil, defaultDroid.FontSize},
 		{"fontWeight", "number", nil, &value.FontWeight, nil, defaultDroid.FontWeight},
 		{"boldFontWeight", "number", nil, &value.BoldFontWeight, nil, fallback.BoldFontWeight},
-		{"lineHeightPercent", "number", nil, &value.LineHeightPercent, nil, fallback.LineHeightPercent},
 		{"backgroundColor", "string", &value.BackgroundColor, nil, nil, fallback.BackgroundColor},
 		{"foregroundColor", "string", &value.ForegroundColor, nil, nil, fallback.ForegroundColor},
 		{"terminalFollow", "boolean", nil, nil, &value.TerminalFollow, defaultDroid.TerminalFollow},
@@ -648,7 +656,7 @@ func ParseSettings(input map[string]any, id FeatureId) (DroidSettings, error) {
 	}
 	if errs := SettingsErrors(value); len(errs) > 0 {
 		// Report errors in a stable order matching the renderer's first-error semantics.
-		for _, key := range []string{"width", "sidebarWidth", "sidebarMode", "maxWidth", "chatHeight", "fontSize", "lineHeightPercent", "fontWeight", "boldFontWeight", "backgroundColor", "foregroundColor", "fontFamily", "port", "executablePath"} {
+		for _, key := range []string{"width", "sidebarWidth", "sidebarMode", "maxWidth", "chatHeight", "fontSize", "fontWeight", "boldFontWeight", "backgroundColor", "foregroundColor", "fontFamily", "port", "executablePath"} {
 			if msg, ok := errs[key]; ok {
 				return DroidSettings{}, fmt.Errorf("%s", msg)
 			}
@@ -702,7 +710,7 @@ func NormalizeMenuOrder(input any) []FeatureId {
 		}
 	}
 	if !contains(saved, Antigravity) {
-		merged = moveMenuItemAfter(merged, Antigravity, Droid)
+		merged = moveMenuItemAfter(merged, Antigravity, Codex)
 	}
 	if !contains(saved, Dsh) {
 		merged = moveMenuItemAfter(merged, Dsh, Antigravity)
@@ -710,12 +718,11 @@ func NormalizeMenuOrder(input any) []FeatureId {
 	if !contains(saved, T3code) {
 		merged = moveMenuItemAfter(merged, T3code, Paseo)
 	}
+	if !contains(saved, Droid) {
+		merged = moveMenuItemAfter(merged, Droid, T3code)
+	}
 	if !contains(saved, Claude) {
-		anchor := Paseo
-		if after := indexOf(merged, Paseo) + 1; after < len(merged) && merged[after] == T3code {
-			anchor = T3code
-		}
-		merged = moveMenuItemAfter(merged, Claude, anchor)
+		merged = moveMenuItemAfter(merged, Claude, Droid)
 	}
 	return merged
 }

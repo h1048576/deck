@@ -4,8 +4,6 @@
   if (window[key]?.version === 4) return;
   window.__deckFontWeights?.dispose();
   window.__deckFontWeights = null;
-  window.__deckCodexLineHeight?.dispose();
-  window.__deckCodexLineHeight = null;
   window.__deckApplicationColors?.dispose();
   window.__deckApplicationColors = null;
   window.__deckSidebarMode?.dispose();
@@ -114,7 +112,7 @@
       while (parentOf(branch) && !copies.has(parentOf(branch))) branch = parentOf(branch);
       const parent = copies.get(branch.parentNode);
       if (!parent) continue;
-      // 同步继承链上的类名和变量，镜像中的旧行高覆盖不会参与继承。
+      // 同步继承链上的类名和变量。
       for (let ancestor = parentOf(branch); ancestor && copies.has(ancestor); ancestor = parentOf(ancestor)) {
         if (synced.has(ancestor)) break;
         synced.add(ancestor);

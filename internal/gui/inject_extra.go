@@ -140,14 +140,16 @@ func dshInjection(s settings.DroidSettings) string {
           }
           if (panel && !observedPanelParts.has(panel)) {
             observedPanelParts.add(panel);
-            panelResizeObserver.observe(panel);
+            panelResizeObserver.observe(panel, {box: 'border-box'});
           }
           let inset = 0;
-          if (scroll && panel) {
-            const panelRect = panel.getBoundingClientRect();
-            const scrollRect = scroll.getBoundingClientRect();
-            const visible = panelRect.width > 0 && panelRect.height > 0 && getComputedStyle(panel).visibility !== 'hidden';
-            if (visible) inset = Math.round(Math.max(0, Math.min(scrollRect.width / 2, scrollRect.right - panelRect.left)));
+          if (scroll && panel?.offsetWidth && panel.offsetHeight && getComputedStyle(panel).visibility !== 'hidden') {
+            // 侧栏容器覆盖滚动区的可用宽度。用布局坐标排除滚动条和面板入场动画的位移。
+            const aside = panel.offsetParent;
+            const reserved = aside?.hasAttribute('data-chat-aside')
+              ? aside.clientWidth - panel.offsetLeft
+              : scroll.getBoundingClientRect().left + scroll.clientLeft + scroll.clientWidth - panel.getBoundingClientRect().left;
+            inset = Math.round(Math.max(0, Math.min(scroll.clientWidth / 2, reserved)));
           }
           const value = inset > 0 ? inset + 'px' : '';
           if (content.style.getPropertyValue('--dsh-chat-end-inset') !== value || (value && content.style.getPropertyPriority('--dsh-chat-end-inset') !== 'important')) {

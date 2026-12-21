@@ -379,9 +379,6 @@ func (rt *applicationRuntime) runWindows(id string, action string, s settings.Dr
 			args = append(args, "-FontSize", strconv.Itoa(s.FontSize))
 		}
 	}
-	if id == settings.Codex {
-		args = append(args, "-LineHeightPercent", strconv.Itoa(s.LineHeightPercent))
-	}
 	if capability.MaxWidth {
 		args = append(args, "-MaxWidth", psQuote(s.MaxWidth))
 	}
@@ -399,6 +396,9 @@ func (rt *applicationRuntime) runWindows(id string, action string, s settings.Dr
 	}
 	if capability.Summary {
 		args = append(args, "-PreventSummary", boolInt(s.PreventSummary))
+	}
+	if id == settings.Codex || id == settings.Dsh {
+		args = append(args, "-ExitOnClose", boolInt(s.ExitOnClose == nil || *s.ExitOnClose))
 	}
 	if s.ExecutablePath != "" {
 		args = append(args, "-ExecutablePath", psQuote(s.ExecutablePath))

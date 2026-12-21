@@ -21,9 +21,6 @@ var codexContentWidthSource string
 //go:embed scripts/codex-wide/summary-guard.js
 var codexSummaryGuardSource string
 
-//go:embed scripts/line-height.js
-var applicationLineHeightSource string
-
 //go:embed scripts/codex-wide/remaining-usage.js
 var codexRemainingUsageSource string
 

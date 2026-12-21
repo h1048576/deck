@@ -53,6 +53,10 @@ func (s *Store) Prefs() Preferences {
 func clonePreferences(prefs Preferences) Preferences {
 	prefs.Applications = maps.Clone(prefs.Applications)
 	for id, app := range prefs.Applications {
+		if app.ExitOnClose != nil {
+			enabled := *app.ExitOnClose
+			app.ExitOnClose = &enabled
+		}
 		app.HiddenModelPatterns = slices.Clone(app.HiddenModelPatterns)
 		app.ModelSelector = maps.Clone(app.ModelSelector)
 		app.ModelSelectorOrder = slices.Clone(app.ModelSelectorOrder)
@@ -213,7 +217,7 @@ func decodePreferences(data map[string]any) (Preferences, error) {
 	versionValue, _ := data["menuOrderVersion"].(float64)
 	menuVersion := int(versionValue)
 	switch menuVersion {
-	case MenuOrderVersion, 7, 6, 5:
+	case MenuOrderVersion, 8, 7, 6, 5:
 		prefs.MenuOrder = NormalizeMenuOrder(data["menuOrder"])
 	case 4:
 		prefs.MenuOrder = moveBeforeZcode(NormalizeMenuOrder(data["menuOrder"]), T3code, Paseo)
@@ -234,6 +238,9 @@ func decodePreferences(data map[string]any) (Preferences, error) {
 	}
 	if menuVersion >= 2 && menuVersion < 8 {
 		prefs.MenuOrder = moveMenuItemAfter(prefs.MenuOrder, Dsh, Antigravity)
+	}
+	if menuVersion >= 2 && menuVersion < 9 {
+		prefs.MenuOrder = moveMenuItemAfter(prefs.MenuOrder, Droid, T3code)
 	}
 	prefs.FontOptions = ParseFontOptions(data["fontOptions"])
 	if migrateFontDefaults {
@@ -474,9 +481,14 @@ func mergeSettingsObjects(current, source json.RawMessage, path []string) (json.
 	if err := json.Unmarshal(source, &original); err != nil {
 		return nil, err
 	}
+	application := len(path) == 2 && path[0] == "applications"
+	if application {
+		// 已移除的设置不再作为未知字段写回。
+		delete(original, "lineHeightPercent")
+	}
 	for key, raw := range original {
 		value, known := values[key]
-		fileOnly := len(path) == 2 && path[0] == "applications" &&
+		fileOnly := application &&
 			(key == "modelSelector" || key == "hiddenModelPatterns" || ((path[1] == Zcode || path[1] == T3code) && key == "hideBigModel"))
 		if !known || fileOnly {
 			values[key] = raw

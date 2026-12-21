@@ -8,9 +8,6 @@
     [ValidateRange(8, 72)]
     [int]$FontSize = 17,
 
-    [ValidateScript({ $_ -gt 0 -and $_ % 5 -eq 0 })]
-    [int]$LineHeightPercent = 100,
-
     [ValidateRange(100, 1000)]
     [int]$FontWeight = 300,
 
@@ -21,6 +18,7 @@
     [int]$Port = 9335,
 
     [switch]$Normal,
+    [ValidateSet(0, 1)][int]$ExitOnClose = 1,
     [switch]$LaunchOnly
 )
 
@@ -114,14 +112,13 @@ function Start-CodexPackage([object]$Codex, [string[]]$Arguments = @()) {
     if (-not $Codex.AppUserModelId) {
         $options = @{ FilePath = $Codex.Executable; WorkingDirectory = $Codex.InstallRoot; WindowStyle = 'Hidden'; ErrorAction = 'Stop' }
         if ($Arguments.Count) { $options.ArgumentList = $Arguments }
-        Start-Process @options | Out-Null
-        return
+        return (Start-Process @options -PassThru).Id
     }
     Initialize-PackageLauncher
     $argLine = ($Arguments | ForEach-Object {
         if ($_ -match '\s') { '"' + ($_ -replace '"','\\"') + '"' } else { $_ }
     }) -join ' '
-    [void][CodexWide.PackageLauncher]::Launch($Codex.AppUserModelId, $argLine)
+    return [CodexWide.PackageLauncher]::Launch($Codex.AppUserModelId, $argLine)
 }
 
 function Get-CodexProcesses([object]$Codex) {
@@ -173,14 +170,7 @@ function Select-Port([int]$Preferred) {
     throw "从 $Preferred 开始的 51 个本地端口都不可用。"
 }
 
-function Get-CdpTargets([int]$CdpPort) {
-    try {
-        @((Invoke-RestMethod -Uri "http://127.0.0.1:$CdpPort/json/list" -TimeoutSec 1) |
-            Where-Object { $_.type -eq 'page' -and $_.webSocketDebuggerUrl })
-    } catch {
-        @()
-    }
-}
+. (Join-Path $PSScriptRoot 'cdp.ps1')
 
 function Wait-Cdp([int]$CdpPort, [int]$Seconds = 10) {
     $deadline = (Get-Date).AddSeconds($Seconds)
@@ -195,45 +185,6 @@ function Wait-Cdp([int]$CdpPort, [int]$Seconds = 10) {
         Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $deadline)
     @()
-}
-
-function Invoke-CdpCommand([string]$WebSocketUrl, [string]$Method, [hashtable]$Params) {
-    $ws = [Net.WebSockets.ClientWebSocket]::new()
-    $cts = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(3))
-    try {
-        $ws.ConnectAsync([Uri]$WebSocketUrl, $cts.Token).GetAwaiter().GetResult()
-        $payload = @{
-            id     = Get-Random -Minimum 1000 -Maximum 999999
-            method = $Method
-            params = $Params
-        } | ConvertTo-Json -Compress -Depth 8
-
-        $bytes = [Text.Encoding]::UTF8.GetBytes($payload)
-        $segment = [ArraySegment[byte]]::new($bytes)
-        $ws.SendAsync(
-            $segment,
-            [Net.WebSockets.WebSocketMessageType]::Text,
-            $true,
-            $cts.Token
-        ).GetAwaiter().GetResult()
-
-        # Read one response so Chromium has processed the command before we disconnect.
-        $buffer = New-Object byte[] 65536
-        $receiveSegment = [ArraySegment[byte]]::new($buffer)
-        [void]$ws.ReceiveAsync($receiveSegment, $cts.Token).GetAwaiter().GetResult()
-    } finally {
-        try {
-            if ($ws.State -eq [Net.WebSockets.WebSocketState]::Open) {
-                $ws.CloseAsync(
-                    [Net.WebSockets.WebSocketCloseStatus]::NormalClosure,
-                    'done',
-                    $cts.Token
-                ).GetAwaiter().GetResult()
-            }
-        } catch {}
-        $ws.Dispose()
-        $cts.Dispose()
-    }
 }
 
 function Inject-WideUi(
@@ -277,8 +228,7 @@ body * {
     # JavaScript string is JSON-encoded to avoid quote/escape problems.
     $cssJson = $css | ConvertTo-Json -Compress
     $widthGuardSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'content-width.js') -Raw
-    $lineHeightSource = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../line-height.js') -Raw).Replace('__DECK_LINE_HEIGHT_PERCENT__', [string]$LineHeightPercent)
-    $nativeStyleSamplerSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../native-style-sampler.js') -Raw
+    $editorCaretSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../editor-caret.js') -Encoding UTF8 -Raw
     $remainingUsageSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'remaining-usage.js') -Raw
     $currentProjectSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'current-project.js') -Raw
     $summaryGuard = if ($PreventSummary) { Get-Content -LiteralPath (Join-Path $PSScriptRoot 'summary-guard.js') -Encoding UTF8 -Raw }
@@ -297,8 +247,7 @@ body * {
     $widthGuardSource
     $remainingUsageSource
     $currentProjectSource
-    $nativeStyleSamplerSource
-    $lineHeightSource
+    $editorCaretSource
     $summaryGuard
     return true;
   };
@@ -334,7 +283,10 @@ try {
 
     if ($Normal) {
         Write-Step '正在正常启动 Codex（恢复默认宽度和字体，不开放 CDP）…'
-        Start-CodexPackage $codex
+        $appPid = Start-CodexPackage $codex
+        if ($ExitOnClose) {
+            & (Join-Path $PSScriptRoot '../watch-close.ps1') -ApplicationId codex -WindowProcessId $appPid
+        }
         Write-Step '完成。'
         exit 0
     }
@@ -352,7 +304,7 @@ try {
     )
 
     Write-Step "正在启动 Codex（CDP 端口 $Port）…"
-    Start-CodexPackage $codex $debugArgs
+    $appPid = Start-CodexPackage $codex $debugArgs
     $targets = @(Wait-Cdp $Port 30)
 
     # Some Codex/Windows combinations redirect package activation arguments through codex://.
@@ -364,7 +316,7 @@ try {
             throw "找不到 Codex 可执行文件：$($codex.Executable)"
         }
         try {
-            Start-Process -FilePath $codex.Executable -ArgumentList ($debugArgs -join ' ') -ErrorAction Stop | Out-Null
+            $appPid = (Start-Process -FilePath $codex.Executable -ArgumentList ($debugArgs -join ' ') -PassThru -ErrorAction Stop).Id
         } catch {
             throw "Windows 阻止了直接启动 Store 包内 Codex，无法开启 CDP。原始错误：$($_.Exception.Message)"
         }
@@ -376,6 +328,9 @@ try {
     }
 
     # Deck 在主页面就绪后使用持久连接注入，保留上面的商店启动回退。
+    if ($ExitOnClose) {
+        & (Join-Path $PSScriptRoot '../watch-close.ps1') -ApplicationId codex -WindowProcessId $appPid -Port $Port
+    }
     if ($LaunchOnly) { exit 0 }
     Inject-WideUi $targets $Width $FontFamily $FontSize $FontWeight
     Write-Step "注入成功：对话区宽度已设为 $Width，字体 $FontFamily，字号 ${FontSize}px，字重 $FontWeight，并已阻止摘要面板自动弹出。"

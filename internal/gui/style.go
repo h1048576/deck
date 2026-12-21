@@ -17,6 +17,9 @@ var nativeStyleSamplerSource string
 //go:embed scripts/font-weight.js
 var applicationFontWeightSource string
 
+//go:embed scripts/editor-caret.js
+var editorCaretSource string
+
 //go:embed scripts/sidebar-mode.js
 var applicationSidebarModeSource string
 
@@ -26,7 +29,7 @@ var preferredEffortSource string
 //go:embed scripts/composer-effort.js
 var composerEffortSource string
 
-// withApplicationStyle 在原有布局注入后应用应用级配色和百分比行高。
+// withApplicationStyle 在布局注入后应用字重、配色和侧栏样式。
 func withApplicationStyle(id string, s settings.DroidSettings, layout string) string {
 	background, foreground := s.BackgroundColor, s.ForegroundColor
 	if background == "" {
@@ -35,13 +38,8 @@ func withApplicationStyle(id string, s settings.DroidSettings, layout string) st
 	if foreground == "" {
 		foreground = "#F0F0F0"
 	}
-	percent := s.LineHeightPercent
-	if percent <= 0 {
-		percent = 100
-	}
 	config, _ := json.Marshal(map[string]string{"app": id, "background": background, "foreground": foreground})
 	colors := strings.ReplaceAll(applicationColorsSource, "__DECK_STYLE_CONFIG__", string(config))
-	lineHeight := strings.ReplaceAll(applicationLineHeightSource, "__DECK_LINE_HEIGHT_PERCENT__", itoa(percent))
 	boldWeight := s.BoldFontWeight
 	if boldWeight == 0 {
 		boldWeight = 700
@@ -61,7 +59,7 @@ func withApplicationStyle(id string, s settings.DroidSettings, layout string) st
 	return `(() => { if (window.frameElement?.id === 'deck-native-style-sampler') return true;
 ` + preferredEffortSource + `
 const apply = () => { ` + strings.TrimSuffix(strings.TrimSpace(layout), ";") + `;
-` + nativeStyleSamplerSource + "\nwindow.__deckNativeStyles.install(() => {\n" + weights + "\n" + colors + "\n" + lineHeight + sidebarMode + `
+` + editorCaretSource + "\n" + nativeStyleSamplerSource + "\nwindow.__deckNativeStyles.install(() => {\n" + weights + "\n" + colors + sidebarMode + `
 });
 return true; }; if (document.documentElement) return apply();
 document.addEventListener('DOMContentLoaded', apply, { once: true }); return true; })()`

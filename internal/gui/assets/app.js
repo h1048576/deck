@@ -17,7 +17,7 @@ const FEATURES = [
   { id: 'zcode', name: 'ZCode', iconSrc: 'icons/zcode.png' },
   { id: 'antigravity', name: 'Antigravity', iconSrc: 'icons/antigravity.png' },
 ]
-const DEFAULT_MENU_ORDER = ['codex', 'droid', 'antigravity', 'dsh', 'paseo', 't3code', 'claude', 'zcode', 'workbuddy']
+const DEFAULT_MENU_ORDER = ['codex', 'antigravity', 'dsh', 'paseo', 't3code', 'droid', 'claude', 'zcode', 'workbuddy']
 // fontScript：应用拒绝调试端口，复制脚本给用户在 DevTools 中执行。
 const APPLICATIONS = {
   codex: { name: 'Codex', sidebarWidth: true, maxWidth: false, chatHeight: false, fontFamily: true, fontSize: true, merge: false, diff: false, changes: false, summary: true, terminal: true, fontScript: false, credits: false },
@@ -34,18 +34,18 @@ const PORTS = { codex: 9331, droid: 9332, zcode: 9333, workbuddy: 9334, dsh: 933
 const DEFAULT_DROID = {
   width: '70vw', sidebarWidth: '15vw', sidebarMode: 'normal', maxWidth: '90rem', chatHeight: '80px',
   fontFamily: 'Maple Mono NF CN', fontSize: 17, fontWeight: 300, boldFontWeight: 700, terminalFollow: true,
-  lineHeightPercent: 100, backgroundColor: '#111111', foregroundColor: '#F0F0F0',
+  backgroundColor: '#111111', foregroundColor: '#F0F0F0',
   hideLocalMerge: false, hideGitDiff: false, hideChanges: false, preventSummary: false, showWorkbuddyCredits: false, port: 9332, executablePath: '',
 }
 const DEFAULT_APPLICATIONS = {
-  codex: { ...DEFAULT_DROID, fontWeight: 100, preventSummary: true, port: PORTS.codex },
+  codex: { ...DEFAULT_DROID, fontWeight: 100, preventSummary: true, exitOnClose: true, port: PORTS.codex },
   antigravity: { ...DEFAULT_DROID, fontWeight: 100, port: PORTS.antigravity },
   droid: { ...DEFAULT_DROID },
   t3code: { ...DEFAULT_DROID, fontSize: 18, hideChanges: false, port: PORTS.t3code },
   zcode: { ...DEFAULT_DROID, fontSize: 18, hideChanges: true, port: PORTS.zcode },
   workbuddy: { ...DEFAULT_DROID, fontWeight: 200, showWorkbuddyCredits: true, port: PORTS.workbuddy },
   claude: { ...DEFAULT_DROID, port: PORTS.claude },
-  dsh: { ...DEFAULT_DROID, defaultReasoningEffort: 'xhigh', showWorkbuddyCredits: true, port: PORTS.dsh },
+  dsh: { ...DEFAULT_DROID, defaultReasoningEffort: 'xhigh', showWorkbuddyCredits: true, exitOnClose: true, port: PORTS.dsh },
   paseo: { ...DEFAULT_DROID, hideLocalMerge: true, hideGitDiff: true, port: PORTS.paseo },
 }
 const DEFAULT_APPEARANCE = { fontFamily: 'Maple Mono NF CN', fontSize: 17, mode: 'compact' }
@@ -113,7 +113,6 @@ function settingsErrors(value) {
   if (!maxPattern.test(value.maxWidth)) errors.maxWidth = '请输入有效最大宽度，例如 90rem 或 1200px'
   if (!heightPattern.test(value.chatHeight)) errors.chatHeight = '请输入有效高度，例如 80px'
   if (!Number.isInteger(value.fontSize) || value.fontSize < 8 || value.fontSize > 72) errors.fontSize = '字号须为 8–72 的整数'
-  if (value.lineHeightPercent !== undefined && (!Number.isSafeInteger(value.lineHeightPercent) || value.lineHeightPercent <= 0 || value.lineHeightPercent % 5 !== 0)) errors.lineHeightPercent = '行高须为正整数，且为 5% 的倍数'
   if (!Number.isInteger(value.boldFontWeight) || value.boldFontWeight < 100 || value.boldFontWeight > 1000) errors.boldFontWeight = '粗体字重须为 100–1000 的整数'
   if (!Number.isInteger(value.fontWeight) || value.fontWeight < 100 || value.fontWeight > 1000) errors.fontWeight = '字重须为 100–1000 的整数'
   if (!/^#[0-9a-f]{6}$/i.test(value.backgroundColor ?? '#111111')) errors.backgroundColor = '背景须为六位十六进制颜色，例如 #111111'
@@ -158,10 +157,11 @@ function normalizeMenuOrder(input) {
     merged.splice(merged.indexOf(id), 1)
     merged.splice(merged.indexOf(anchor) + 1, 0, id)
   }
-  insertMissingAfter('antigravity', 'droid')
+  insertMissingAfter('antigravity', 'codex')
   insertMissingAfter('dsh', 'antigravity')
   insertMissingAfter('t3code', 'paseo')
-  insertMissingAfter('claude', merged[merged.indexOf('paseo') + 1] === 't3code' ? 't3code' : 'paseo')
+  insertMissingAfter('droid', 't3code')
+  insertMissingAfter('claude', 'droid')
   return merged
 }
 
@@ -629,7 +629,7 @@ function renderApplicationPage(id) {
     if (Object.keys(settingsErrors(candidate)).length === 0) {
       // 这些输入框已经显示最新值。仅在需要更新校验或保存错误时替换页面。
       const inline = ['fontFamily', 'fontSize', 'fontWeight', 'boldFontWeight', 'backgroundColor',
-        'foregroundColor', 'lineHeightPercent', 'chatHeight', 'port'].includes(key)
+        'foregroundColor', 'chatHeight', 'port'].includes(key)
       persist(id, () => api('save', { featureId: id, settings: candidate }), !inline || Object.keys(errors).length > 0)
     }
   }
@@ -690,10 +690,6 @@ function renderApplicationPage(id) {
   if (capability.fontSize) {
     const fontSize = PixelControl({ id: 'fontSize', min: 8, max: 72, value: settings.fontSize, ...inputProps('fontSize'), onInput: value => update('fontSize', Number(value)) })
     fontList.appendChild(SettingRow('字号', 'fontSize', errors.fontSize, fontSize.node))
-  }
-  if (!capability.fontScript) {
-    const lineHeight = PixelControl({ id: 'lineHeightPercent', min: 5, step: 5, unit: '%', value: settings.lineHeightPercent ?? 100, ...inputProps('lineHeightPercent'), onInput: value => update('lineHeightPercent', Number(value)) })
-    fontList.appendChild(SettingRow('行高', 'lineHeightPercent', errors.lineHeightPercent, lineHeight.node))
   }
   if (!capability.fontScript) {
     const weightFields = []
@@ -824,6 +820,9 @@ function renderApplicationPage(id) {
   choose.addEventListener('click', () => { void chooseExecutable(id) })
   installValue.appendChild(choose)
   appList.appendChild(SettingRow('安装状态', null, null, installValue))
+  if (defaults.exitOnClose !== undefined) {
+    appList.appendChild(SettingRow('关闭时退出', null, null, Switch('关闭时退出', settings.exitOnClose ?? defaults.exitOnClose, disabled, value => update('exitOnClose', value))))
+  }
 
   const disclosureRow = el('div', 'setting-row')
   disclosureRow.appendChild(el('label', 'setting-label', '高级设置'))
