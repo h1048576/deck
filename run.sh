@@ -3,18 +3,19 @@
 # 但只产出可执行文件，不打包 zip、不生成校验值；构建完成后默认启动 deck.exe。
 # 适用于 Git Bash / WSL / Linux 下交叉编译，纯 Linux 环境只构建不运行。
 #
-# 产物：dist/deck.exe
+# 产物：dist/deck.exe、~/.deck/deck-cli.exe
 
 set -euo pipefail
 
-ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")"
 SCRIPT_NAME="$(basename -- "${BASH_SOURCE[0]}")"
-cd "$ROOT_DIR"
 
 DEFAULT_VERSION="0.0.1"
 VERSION="$DEFAULT_VERSION"
 RUN_AFTER_BUILD=1
 EXE_PATH="$ROOT_DIR/dist/deck.exe"
+CLI_DIR="$HOME/.deck"
+CLI_PATH="$CLI_DIR/deck-cli.exe"
 
 usage() {
     cat <<EOF
@@ -32,6 +33,7 @@ usage() {
 
 产物:
   dist/deck.exe
+  $CLI_PATH
 EOF
 }
 
@@ -153,38 +155,43 @@ run_deck() {
     esac
 }
 
-kill_running_deck
-
 # go-winres 会生成 <前缀>_windows_amd64.syso，构建结束后清理。
 RESOURCE_BASE="rsrc_deck_$$_${RANDOM}"
 RESOURCE_PATH="$ROOT_DIR/${RESOURCE_BASE}_windows_amd64.syso"
+BUILD_GOPATH="$(mktemp -d)"
 cleanup() {
     rm -f "$RESOURCE_PATH"
+    find "$BUILD_GOPATH" -depth \( -type l -o -type d \) -delete
 }
 trap cleanup EXIT
 
-mkdir -p "$ROOT_DIR/dist"
+source "$ROOT_DIR/build/gopath.sh"
+mkdir -p "$ROOT_DIR/dist" "$CLI_DIR"
 
 echo "==> 生成 Windows 资源（版本 $VERSION）"
-GO111MODULE=on go run github.com/tc-hib/go-winres@v0.3.3 make \
-    --in build/windows/winres.json \
+go run github.com/tc-hib/go-winres make \
+    --in "$ROOT_DIR/build/windows/winres.json" \
     --arch amd64 \
-    --out "$RESOURCE_BASE" \
+    --out "$ROOT_DIR/$RESOURCE_BASE" \
     --file-version "$VERSION" \
     --product-version "$VERSION" \
     || fail "生成 Windows 图标和版本资源失败"
 
+export GOOS=windows GOARCH=amd64
+LDFLAGS="-s -w -X main.version=$VERSION"
+
+echo "==> 构建 deck-cli.exe"
+go build -tags production -trimpath -ldflags "$LDFLAGS" -o "$CLI_PATH" deck/cli \
+    || fail "构建 deck-cli.exe 失败"
+
+kill_running_deck
 echo "==> 构建 deck.exe"
-GO111MODULE=on GOOS=windows GOARCH=amd64 go build \
-    -tags production \
-    -trimpath \
-    -ldflags "-s -w -X main.version=$VERSION -H windowsgui" \
-    -o "$EXE_PATH" . \
+go build -tags production -trimpath -ldflags "$LDFLAGS -H windowsgui" -o "$EXE_PATH" deck \
     || fail "构建 deck.exe 失败"
 
 echo
 echo "构建完成："
-ls -lh "$EXE_PATH"
+ls -lh "$EXE_PATH" "$CLI_PATH"
 
 if [ "$RUN_AFTER_BUILD" -eq 1 ]; then
     run_deck
