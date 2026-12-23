@@ -19,6 +19,7 @@
     [ValidateRange(1024, 65535)]
     [int]$Port = 9334,
 
+    [ValidateSet(0, 1)][int]$ExitOnClose = 1,
     [switch]$Normal,
     [switch]$Background,
     [string]$LogPath,
@@ -39,7 +40,7 @@ if ($Background) {
         $quotedWidth = '"' + $Width + '"'
         $quotedMaxWidth = '"' + $MaxWidth + '"'
         $quotedFontFamily = '"' + $FontFamily.Replace('"', '\"') + '"'
-        $arguments = "-NoProfile -ExecutionPolicy Bypass -File $quotedScriptPath -Width $quotedWidth -MaxWidth $quotedMaxWidth -FontSize $FontSize -FontWeight $FontWeight -FontFamily $quotedFontFamily -Port $Port -LogPath $quotedLogPath"
+        $arguments = "-NoProfile -ExecutionPolicy Bypass -File $quotedScriptPath -Width $quotedWidth -MaxWidth $quotedMaxWidth -FontSize $FontSize -FontWeight $FontWeight -FontFamily $quotedFontFamily -Port $Port -ExitOnClose $ExitOnClose -LogPath $quotedLogPath"
         if ($Normal) { $arguments += ' -Normal' }
 
         Start-Process `
@@ -170,7 +171,10 @@ function Start-WorkBuddy([object]$Application, [string[]]$Arguments = @()) {
         ErrorAction = 'Stop'
     }
     if ($Arguments.Count -gt 0) { $options.ArgumentList = $Arguments }
-    Start-Process @options | Out-Null
+    $applicationProcess = Start-Process @options -PassThru
+    if ($ExitOnClose) {
+        & (Join-Path $PSScriptRoot '../watch-close.ps1') -ApplicationId workbuddy -WindowProcessId $applicationProcess.Id
+    }
 }
 
 function Test-PortFree([int]$Candidate) {

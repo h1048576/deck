@@ -352,7 +352,7 @@ func DefaultApplications() map[FeatureId]DroidSettings {
 			DefaultReasoningEffort: "native",
 			Port:                   ports[id],
 		}
-		if id == Codex || id == Dsh {
+		if id == Codex || id == Dsh || id == Workbuddy {
 			enabled := true
 			s.ExitOnClose = &enabled
 		}

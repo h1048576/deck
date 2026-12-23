@@ -397,7 +397,7 @@ func (rt *applicationRuntime) runWindows(id string, action string, s settings.Dr
 	if capability.Summary {
 		args = append(args, "-PreventSummary", boolInt(s.PreventSummary))
 	}
-	if id == settings.Codex || id == settings.Dsh {
+	if id == settings.Codex || id == settings.Dsh || id == settings.Workbuddy {
 		args = append(args, "-ExitOnClose", boolInt(s.ExitOnClose == nil || *s.ExitOnClose))
 	}
 	if s.ExecutablePath != "" {

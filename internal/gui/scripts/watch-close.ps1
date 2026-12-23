@@ -1,5 +1,5 @@
 ﻿param(
-    [Parameter(Mandatory = $true)][ValidateSet('codex', 'dsh')][string]$ApplicationId,
+    [Parameter(Mandatory = $true)][ValidateSet('codex', 'dsh', 'workbuddy')][string]$ApplicationId,
     [Parameter(Mandatory = $true)][int]$WindowProcessId,
     [int64]$StartTicks = 0,
     [int]$Port = 0
@@ -8,7 +8,11 @@
 $ErrorActionPreference = 'Stop'
 $application = Get-Process -Id $WindowProcessId -ErrorAction SilentlyContinue
 if (!$application -or $application.HasExited) { return }
-$names = if ($ApplicationId -eq 'dsh') { 'DeepSeek Harness' } else { 'Codex', 'ChatGPT' }
+$names = switch ($ApplicationId) {
+    'dsh' { 'DeepSeek Harness' }
+    'workbuddy' { 'WorkBuddy' }
+    'codex' { 'Codex', 'ChatGPT' }
+}
 if ($application.ProcessName -notin $names) { return }
 $started = $application.StartTime.ToUniversalTime().Ticks
 if (!$StartTicks) {

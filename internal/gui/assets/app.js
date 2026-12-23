@@ -43,7 +43,7 @@ const DEFAULT_APPLICATIONS = {
   droid: { ...DEFAULT_DROID },
   t3code: { ...DEFAULT_DROID, fontSize: 18, hideChanges: false, port: PORTS.t3code },
   zcode: { ...DEFAULT_DROID, fontSize: 18, hideChanges: true, port: PORTS.zcode },
-  workbuddy: { ...DEFAULT_DROID, fontWeight: 200, showWorkbuddyCredits: true, port: PORTS.workbuddy },
+  workbuddy: { ...DEFAULT_DROID, fontWeight: 200, showWorkbuddyCredits: true, exitOnClose: true, port: PORTS.workbuddy },
   claude: { ...DEFAULT_DROID, port: PORTS.claude },
   dsh: { ...DEFAULT_DROID, defaultReasoningEffort: 'xhigh', showWorkbuddyCredits: true, exitOnClose: true, port: PORTS.dsh },
   paseo: { ...DEFAULT_DROID, hideLocalMerge: true, hideGitDiff: true, port: PORTS.paseo },
