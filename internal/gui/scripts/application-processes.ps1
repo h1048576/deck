@@ -4,18 +4,24 @@ function Get-WideApplicationScope([string]$ExecutablePath, [string]$ApplicationI
     if ($file.PSIsContainer) { throw '应用路径不是可执行文件。' }
     $root = $file.DirectoryName
     $versionPattern = ''
+    $versionName = $file.Name
+    $processNames = @($file.BaseName)
     if ($ApplicationId -eq 'droid' -and $file.Name -match '(?i)^(?:factory-desktop|droid-desktop|Factory|Droid)\.exe$') {
         if ($file.Directory.Name -match '^app-[0-9][0-9A-Za-z.+_-]*$') { $root = $file.Directory.Parent.FullName }
         $versionPattern = 'app-[0-9][0-9A-Za-z.+_-]*'
+    } elseif ($ApplicationId -eq 'workbuddy' -and $file.Name -eq 'WorkBuddy.exe') {
+        $versionPattern = 'versions\\[0-9][0-9A-Za-z.+_-]*'
+        $versionName = 'WorkBuddy-app.exe'
+        $processNames += 'WorkBuddy-app'
     }
     $rootExecutable = Join-Path $root $file.Name
     $versionExecutablePattern = if ($versionPattern) {
-        '^' + [Regex]::Escape($root.TrimEnd('\') + '\') + $versionPattern + '\\' + [Regex]::Escape($file.Name) + '$'
+        '^' + [Regex]::Escape($root.TrimEnd('\') + '\') + $versionPattern + '\\' + [Regex]::Escape($versionName) + '$'
     } else { '' }
     [pscustomobject]@{
         Executable = $file.FullName
         RootExecutable = $rootExecutable
-        ProcessName = $file.BaseName
+        ProcessNames = $processNames
         VersionExecutablePattern = $versionExecutablePattern
     }
 }
@@ -30,9 +36,8 @@ function Test-WideApplicationExecutable([object]$Scope, [string]$Path) {
 
 function Test-WideApplicationRunning([string]$ExecutablePath, [string]$ApplicationId) {
     $scope = Get-WideApplicationScope $ExecutablePath $ApplicationId
-    $processName = ($scope.ProcessName + '.exe').Replace("'", "''")
-    foreach ($processInfo in @(Get-CimInstance Win32_Process -Filter "Name = '$processName'" -ErrorAction Stop)) {
-        if (Test-WideApplicationExecutable $scope $processInfo.ExecutablePath) { return $true }
+    foreach ($process in @(Get-Process -Name $scope.ProcessNames -ErrorAction SilentlyContinue)) {
+        if (Test-WideApplicationExecutable $scope $process.Path) { return $true }
     }
     return $false
 }

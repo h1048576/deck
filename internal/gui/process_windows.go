@@ -26,6 +26,7 @@ type applicationScope struct {
 	executable     string
 	rootExecutable string
 	imageName      string
+	versionImage   string
 	versionPattern *regexp.Regexp
 }
 
@@ -45,20 +46,25 @@ func newApplicationScope(executablePath string, id string) (applicationScope, er
 	directory := filepath.Dir(full)
 	root := directory
 	versionPattern := ""
+	versionImage := name
 	if id == settings.Droid && droidExecutableName.MatchString(name) {
 		if droidVersionDir.MatchString(filepath.Base(directory)) {
 			root = filepath.Dir(directory)
 		}
 		versionPattern = `app-[0-9][0-9A-Za-z.+_-]*`
+	} else if id == settings.Workbuddy && strings.EqualFold(name, "WorkBuddy.exe") {
+		versionPattern = `versions\\[0-9][0-9A-Za-z.+_-]*`
+		versionImage = "WorkBuddy-app.exe"
 	}
 	scope := applicationScope{
 		executable:     full,
 		rootExecutable: filepath.Join(root, name),
 		imageName:      strings.TrimSuffix(name, filepath.Ext(name)) + ".exe",
+		versionImage:   versionImage,
 	}
 	if versionPattern != "" {
 		prefix := strings.TrimRight(root, `\`) + `\`
-		scope.versionPattern, err = regexp.Compile(`(?i)^` + regexp.QuoteMeta(prefix) + versionPattern + `\\` + regexp.QuoteMeta(name) + `$`)
+		scope.versionPattern, err = regexp.Compile(`(?i)^` + regexp.QuoteMeta(prefix) + versionPattern + `\\` + regexp.QuoteMeta(versionImage) + `$`)
 		if err != nil {
 			return applicationScope{}, err
 		}
@@ -93,7 +99,8 @@ func applicationRunning(executablePath string, id string) (bool, error) {
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
-		if !strings.EqualFold(windows.UTF16ToString(entry.ExeFile[:]), scope.imageName) {
+		image := windows.UTF16ToString(entry.ExeFile[:])
+		if !strings.EqualFold(image, scope.imageName) && !strings.EqualFold(image, scope.versionImage) {
 			continue
 		}
 		if path, ok := processImagePath(entry.ProcessID); ok && scope.matches(path) {

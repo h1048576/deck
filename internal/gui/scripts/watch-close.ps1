@@ -10,7 +10,7 @@ $application = Get-Process -Id $WindowProcessId -ErrorAction SilentlyContinue
 if (!$application -or $application.HasExited) { return }
 $names = switch ($ApplicationId) {
     'dsh' { 'DeepSeek Harness' }
-    'workbuddy' { 'WorkBuddy' }
+    'workbuddy' { 'WorkBuddy', 'WorkBuddy-app' }
     'codex' { 'Codex', 'ChatGPT' }
 }
 if ($application.ProcessName -notin $names) { return }
@@ -69,17 +69,25 @@ namespace Wide {
 }
 '@
 
-function Request-CodexQuit {
+function Request-ApplicationQuit {
     . (Join-Path $PSScriptRoot 'codex-wide/cdp.ps1')
+    if ($ApplicationId -eq 'workbuddy') {
+        $pagePattern = '/renderer/index\.html(?:$|[?#])'
+        $expression = '(() => { if (typeof window.__wbInvoke !== "function") return false; return window.__wbInvoke("executeMenuCommand", {}, "menu.quitApp").then(() => true, () => false); })()'
+    } else {
+        $pagePattern = '^app://-/index\.html(?:$|[?#])'
+        $expression = '(() => { if (!window.electronBridge?.sendMessageFromView) return false; window.electronBridge.sendMessageFromView({type:"quit-app"}); return true; })()'
+    }
     $page = Get-CdpTargets $Port | Where-Object {
-        $_.url -match '^app://-/index\.html(?:$|[?#])' -and $_.url -notmatch '[?&]initialRoute=' -and
+        $_.url -match $pagePattern -and $_.url -notmatch '[?&]initialRoute=' -and
         $_.webSocketDebuggerUrl -like "ws://127.0.0.1:$Port/devtools/page/*"
     } | Select-Object -First 1
     if (!$page) { return $false }
     if ($application.HasExited -or [Wide.CloseWatcher]::State($WindowProcessId) -ne 0) { return $true }
     # 走应用自身的退出流程，保留用户取消退出的机会。
     $reply = Invoke-CdpCommand $page.webSocketDebuggerUrl 'Runtime.evaluate' @{
-        expression = '(() => { if (!window.electronBridge?.sendMessageFromView) return false; window.electronBridge.sendMessageFromView({type:"quit-app"}); return true; })()'
+        expression = $expression
+        awaitPromise = $true
         returnByValue = $true
     } -PassThru
     return $reply.result.result.value -eq $true
@@ -94,8 +102,8 @@ while (!$application.WaitForExit(500)) {
     if ($application.WaitForExit(1000)) { break }
     if ([Wide.CloseWatcher]::State($WindowProcessId) -ne 0) { continue }
     $opened = $false
-    if ($ApplicationId -eq 'codex' -and $Port) {
-        try { if (Request-CodexQuit) { continue } }
+    if ($ApplicationId -in 'codex', 'workbuddy' -and $Port) {
+        try { if (Request-ApplicationQuit) { continue } }
         catch { if ($application.HasExited) { break } }
     }
     & (Join-Path $PSScriptRoot 'quit-application.ps1') -ExecutablePath $executable -ApplicationId $ApplicationId -ClosedProcess $application

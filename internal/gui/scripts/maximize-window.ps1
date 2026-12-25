@@ -63,7 +63,7 @@ namespace Wide {
 $deadline = (Get-Date).AddSeconds($Seconds)
 $maximizedSince = $null
 do {
-    $ids = @(Get-Process -Name $scope.ProcessName -ErrorAction SilentlyContinue | ForEach-Object {
+    $ids = @(Get-Process -Name $scope.ProcessNames -ErrorAction SilentlyContinue | ForEach-Object {
         try {
             if (Test-WideApplicationExecutable $scope $_.Path) { $_.Id }
         } catch { }

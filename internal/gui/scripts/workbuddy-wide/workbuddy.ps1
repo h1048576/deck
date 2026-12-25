@@ -27,6 +27,7 @@
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../application-processes.ps1')
 
 if ($Background) {
     try {
@@ -134,37 +135,50 @@ function Get-WorkBuddyApplication {
     }
 }
 
-function Get-WorkBuddyProcesses([object]$Application) {
-    @(Get-CimInstance Win32_Process -Filter "Name = 'WorkBuddy.exe'" -ErrorAction SilentlyContinue | Where-Object {
-        $_.ExecutablePath -and $_.ExecutablePath.Equals(
-            $Application.Executable, [StringComparison]::OrdinalIgnoreCase
-        )
+function Get-WorkBuddyProcesses([object]$Scope) {
+    @(Get-Process -Name $Scope.ProcessNames -ErrorAction SilentlyContinue | Where-Object {
+        Test-WideApplicationExecutable $Scope $_.Path
     })
 }
 
-function Stop-WorkBuddy([object]$Application) {
-    $processes = @(Get-WorkBuddyProcesses $Application)
+function Stop-WorkBuddy([object]$Scope) {
+    $processes = @(Get-WorkBuddyProcesses $Scope)
     if ($processes.Count -eq 0) { return }
 
     Write-Step '正在关闭已运行的 WorkBuddy…'
-    foreach ($processInfo in $processes) {
-        $process = Get-Process -Id $processInfo.ProcessId -ErrorAction SilentlyContinue
-        if ($process) { try { [void]$process.CloseMainWindow() } catch {} }
+    foreach ($process in $processes) {
+        try { [void]$process.CloseMainWindow() } catch {}
     }
 
     $deadline = (Get-Date).AddSeconds(6)
     do {
         Start-Sleep -Milliseconds 250
-        $remaining = @(Get-WorkBuddyProcesses $Application)
+        $remaining = @(Get-WorkBuddyProcesses $Scope)
     } while ($remaining.Count -gt 0 -and (Get-Date) -lt $deadline)
 
-    foreach ($processInfo in @(Get-WorkBuddyProcesses $Application)) {
-        Stop-Process -Id $processInfo.ProcessId -Force -ErrorAction SilentlyContinue
+    foreach ($process in @(Get-WorkBuddyProcesses $Scope)) {
+        Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
     }
     Start-Sleep -Milliseconds 500
 }
 
-function Start-WorkBuddy([object]$Application, [string[]]$Arguments = @()) {
+function Wait-WorkBuddyWindowProcess([object]$Scope, [int]$LauncherId) {
+    # 新版启动器会在主窗口出现前退出，实际窗口属于版本目录下的子进程。
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        foreach ($process in @(Get-WorkBuddyProcesses $Scope)) {
+            if ($process.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+            if ($process.Id -eq $LauncherId) { return $process.Id }
+            if ($process.ProcessName -ne 'WorkBuddy-app') { continue }
+            $info = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.Id)"
+            if ($info.ParentProcessId -eq $LauncherId) { return $process.Id }
+        }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    throw '未找到本次启动的 WorkBuddy 主窗口，无法启用关闭时退出。'
+}
+
+function Start-WorkBuddy([object]$Application, [object]$Scope, [string[]]$Arguments = @()) {
     $options = @{
         FilePath = $Application.Executable
         WorkingDirectory = $Application.InstallRoot
@@ -173,7 +187,9 @@ function Start-WorkBuddy([object]$Application, [string[]]$Arguments = @()) {
     if ($Arguments.Count -gt 0) { $options.ArgumentList = $Arguments }
     $applicationProcess = Start-Process @options -PassThru
     if ($ExitOnClose) {
-        & (Join-Path $PSScriptRoot '../watch-close.ps1') -ApplicationId workbuddy -WindowProcessId $applicationProcess.Id
+        $windowPid = Wait-WorkBuddyWindowProcess $Scope $applicationProcess.Id
+        $debugPort = if ($Normal) { 0 } else { $Port }
+        & (Join-Path $PSScriptRoot '../watch-close.ps1') -ApplicationId workbuddy -WindowProcessId $windowPid -Port $debugPort
     }
 }
 
@@ -386,11 +402,12 @@ try {
         exit 0
     }
     Write-Step "检测到 WorkBuddy $($application.Version)"
-    Stop-WorkBuddy $application
+    $scope = Get-WideApplicationScope $application.Executable 'workbuddy'
+    Stop-WorkBuddy $scope
 
     if ($Normal) {
         Write-Step '正在正常启动 WorkBuddy（恢复默认界面，不开放 CDP）…'
-        Start-WorkBuddy $application
+        Start-WorkBuddy $application $scope
         Write-Step '完成。'
         Stop-RunTranscript
         exit 0
@@ -409,7 +426,7 @@ try {
         "--remote-debugging-port=$Port"
     )
     Write-Step "正在启动 WorkBuddy（CDP 端口 $Port）…"
-    Start-WorkBuddy $application $debugArguments
+    Start-WorkBuddy $application $scope $debugArguments
     $targets = @(Wait-Cdp $Port 60)
     if ($targets.Count -eq 0) {
         throw "WorkBuddy 未在 http://127.0.0.1:$Port 提供主页面 CDP target。请确认旧实例已退出后重试。"
