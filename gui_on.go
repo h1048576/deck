@@ -2,12 +2,8 @@
 
 package main
 
-import (
-	"deck/internal/gui"
-)
-
-const hasGUI = true
+import "deck/internal/desktop"
 
 func runGUI(version string) error {
-	return gui.Run(version)
+	return desktop.Run(version)
 }

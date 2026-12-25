@@ -1,27 +1,31 @@
 ﻿param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '0.0.1'
+    [string]$Version = '0.0.1',
+    [string]$OutputDirectory = 'dist'
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$distPath = Join-Path $projectRoot 'dist'
+$distPath = if ([System.IO.Path]::IsPathRooted($OutputDirectory)) {
+    $OutputDirectory
+} else {
+    Join-Path $projectRoot $OutputDirectory
+}
 $executablePath = Join-Path $distPath 'deck.exe'
 $archivePath = Join-Path $distPath "deck-$Version-windows-amd64.zip"
 $checksumPath = Join-Path $distPath "deck-$Version-windows-amd64.sha256"
 $resourceBase = 'rsrc_deck_' + [Guid]::NewGuid().ToString('N')
 $resourcePath = Join-Path $projectRoot ($resourceBase + '_windows_amd64.syso')
-$previousModuleMode = $env:GO111MODULE
+$projectGo = Join-Path $PSScriptRoot 'go.ps1'
 $previousGoOS = $env:GOOS
 $previousGoArch = $env:GOARCH
 
 Push-Location $projectRoot
 try {
-    $env:GO111MODULE = 'on'
     New-Item -ItemType Directory -Path $distPath -Force | Out-Null
 
     # 资源生成器在当前主机运行，应用固定构建为 Windows amd64。
-    & go run github.com/tc-hib/go-winres@v0.3.3 make `
+    & $projectGo run github.com/tc-hib/go-winres@v0.3.3 make `
         --in build/windows/winres.json --arch amd64 --out $resourceBase `
         --file-version $Version --product-version $Version
     if ($LASTEXITCODE -ne 0) {
@@ -30,8 +34,8 @@ try {
 
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
-    & go build -tags production -trimpath `
-        -ldflags "-s -w -X main.version=$Version -H windowsgui" `
+    & $projectGo build -tags production -trimpath `
+        -ldflags "-s -w -X main.version=$Version -X github.com/egoist/mygo.production=1 -H windowsgui" `
         -o $executablePath .
     if ($LASTEXITCODE -ne 0) {
         throw '构建 Windows 可执行文件失败'
@@ -53,7 +57,6 @@ finally {
     if (Test-Path -LiteralPath $resourcePath) {
         Remove-Item -LiteralPath $resourcePath -Force
     }
-    $env:GO111MODULE = $previousModuleMode
     $env:GOOS = $previousGoOS
     $env:GOARCH = $previousGoArch
     Pop-Location

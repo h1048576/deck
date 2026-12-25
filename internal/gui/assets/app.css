@@ -72,7 +72,7 @@
 * { box-sizing: border-box; }
 html, body, #root { width: 100%; height: 100%; overflow: hidden; }
 body { margin: 0; font: inherit; color: var(--text); background: var(--background); -webkit-font-smoothing: antialiased; }
-button, input, select { font: inherit; color: inherit; --wails-draggable: no-drag; }
+button, input, select { font: inherit; color: inherit; --app-region: no-drag; }
 button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 button:disabled, input:disabled, select:disabled { cursor: not-allowed; opacity: .45; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -89,8 +89,8 @@ svg { flex-shrink: 0; }
 .app-shell { position: relative; display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100%; overflow: hidden; }
 .app-shell.sidebar-collapsed { grid-template-columns: 68px minmax(0, 1fr); }
 .sidebar { display: flex; flex-direction: column; min-height: 0; background: var(--sidebar); border-right: 1px solid var(--line); padding: 0 13px; }
-.brand-bar { display: flex; align-items: center; gap: 6px; height: 68px; flex-shrink: 0; --wails-draggable: drag; }
-.brand-caption { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 100%; --wails-non-client-region: caption; user-select: none; }
+.brand-bar { display: flex; align-items: center; gap: 6px; height: 68px; flex-shrink: 0; --app-region: drag; }
+.brand-caption { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 100%; user-select: none; }
 .brand-caption > span { font-size: .95rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .icon-button.collapse-toggle { margin-left: auto; width: 42px; height: 42px; flex-shrink: 0; padding: 0; border-radius: 11px; background: var(--sidebar-toggle); color: var(--text); }
 .icon-button { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border: 0; border-radius: 7px; color: var(--secondary); background: transparent; }
@@ -132,16 +132,9 @@ svg { flex-shrink: 0; }
 .sidebar-collapsed .menu-section-label { text-align: center; padding: 0; }
 .sidebar-collapsed .feature-item { justify-content: center; padding: 12px 0; }
 .main-shell { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
-.titlebar { display: flex; align-items: center; justify-content: space-between; height: 49px; flex-shrink: 0; border-bottom: 1px solid var(--line); --wails-draggable: drag; user-select: none; }
-.breadcrumb { display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; height: 100%; padding-left: 30px; --wails-non-client-region: caption; color: var(--muted); font-size: .7rem; }
+.titlebar { display: flex; align-items: center; justify-content: space-between; height: 49px; padding-right: var(--mygo-titlebar-inset-right, 0px); flex-shrink: 0; border-bottom: 1px solid var(--line); --app-region: drag; user-select: none; }
+.breadcrumb { display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; height: 100%; padding-left: 30px; color: var(--muted); font-size: .7rem; }
 .breadcrumb > span:last-child { color: var(--secondary); }
-.titlebar-right, .window-controls { display: flex; height: 100%; }
-.window-controls button { display: grid; place-items: center; width: 45px; border: 0; background: transparent; color: var(--secondary); }
-.window-controls button:hover { background: var(--hover); }
-.window-controls .window-minimize { --wails-non-client-region: minimize; }
-.window-controls .window-maximize { --wails-non-client-region: maximize; }
-.window-controls .window-close { --wails-non-client-region: close; }
-.window-controls .window-close:hover { color: white; background: #c74444; }
 .mac-brand { padding-top: 37px; height: 99px; }
 .main-content { position: relative; flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior-y: contain; padding: 35px 40px 34px; }
 .page-container { max-width: 980px; margin: 0 auto; }
@@ -211,7 +204,7 @@ h1 { font-size: 1.75rem; line-height: 1.3; font-weight: 550; letter-spacing: -.5
 .harness-skill-name span { display: block; overflow-wrap: anywhere; }
 .harness-skill-name small { display: block; margin-top: 4px; font-size: .65rem; color: var(--muted); }
 .harness-empty { padding: 18px 3px; font-size: .8rem; color: var(--muted); }
-.model-modal-backdrop { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 32px; background: #0008; --wails-draggable: no-drag; }
+.model-modal-backdrop { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 32px; background: #0008; --app-region: no-drag; }
 .model-modal { display: flex; flex-direction: column; width: min(680px, 100%); max-height: calc(100vh - 64px); min-height: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--background); box-shadow: 0 20px 80px #0005; overflow: hidden; }
 .model-modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px 16px; border-bottom: 1px solid var(--line); }
 .model-modal-header h2 { font-size: 1.05rem; font-weight: 500; }
@@ -277,7 +270,7 @@ body:has(.model-modal-backdrop) .dropdown-menu { z-index: 50; }
 .harness-result > svg { flex-shrink: 0; margin-top: 4px; }
 .harness-result.success { color: var(--green); }
 .harness-result.error { color: var(--red); }
-.harness-preview-backdrop { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 40px; background: #0007; --wails-draggable: no-drag; }
+.harness-preview-backdrop { position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 40px; background: #0007; --app-region: no-drag; }
 .harness-preview { display: flex; flex-direction: column; max-height: 85vh; width: min(900px, 100%); border: 1px solid var(--border); border-radius: 14px; background: var(--background); box-shadow: 0 20px 80px #0004; overflow: hidden; }
 .harness-preview > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding: 20px 24px; border-bottom: 1px solid var(--line); }
 .harness-preview h2 { font-size: 1.05rem; font-weight: 500; }

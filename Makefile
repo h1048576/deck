@@ -4,17 +4,21 @@
 VERSION ?= 0.0.1
 LDFLAGS  = -s -w -X main.version=$(VERSION)
 
-export GO111MODULE := on
+ifeq ($(OS),Windows_NT)
+GO := powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/go.ps1
+else
+GO := bash build/go.sh
+endif
 
 .PHONY: build serve release-windows clean test
 
 # 默认构建：桌面 GUI，不弹出控制台窗口。
 build:
-	go build -tags production -trimpath -ldflags="$(LDFLAGS) -H windowsgui" -o deck.exe .
+	$(GO) build -tags production -trimpath -ldflags "$(LDFLAGS) -X github.com/egoist/mygo.production=1 -H windowsgui" -o deck.exe .
 
-# 浏览器预览形态（无 Wails 窗口），用 `deck-serve serve` 起在 127.0.0.1:3420。
+# 浏览器预览形态（不链接 MyGo），用 `deck-serve serve` 起在 127.0.0.1:3420。
 serve:
-	go build -tags nogui -trimpath -ldflags="$(LDFLAGS)" -o deck-serve.exe .
+	$(GO) build -tags nogui -trimpath -ldflags "$(LDFLAGS)" -o deck-serve.exe .
 
 # Windows 发布版：GUI 程序（-H windowsgui 无控制台窗口），嵌入
 # build/windows 里的图标、版本信息与 DPI 感知清单（go-winres）。
@@ -23,7 +27,7 @@ release-windows:
 
 # 单元测试（jsonc / harnesscfg / settings）。
 test:
-	go test ./...
+	$(GO) test ./...
 
 clean:
 	rm -rf deck.exe deck-serve.exe dist rsrc_windows_*.syso

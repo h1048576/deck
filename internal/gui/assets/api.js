@@ -1,4 +1,4 @@
-// 与 Go 后端通信的 JSON API 客户端（magpie 风格：同一个 handler 的 /api/*）。
+// 桌面端和浏览器预览分别通过 MyGo 内置协议和 HTTP 访问相同的 API。
 export async function api(path, body) {
   const isGet = body === undefined
   const res = await fetch('/api/' + path, {

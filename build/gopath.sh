@@ -18,13 +18,6 @@ link_source() {
     fi
 }
 
-go_version="$(awk '$1 == "go" {print $2}' "$ROOT_DIR/go.mod")"
-toolchain="$cache/golang.org/toolchain@v0.0.1-go$go_version.$host-$(go env GOHOSTARCH)"
-if [ -d "$toolchain/bin" ]; then
-    unset GOROOT
-    export PATH="$toolchain/bin:$PATH"
-fi
-
 winres="$cache/github.com/tc-hib/go-winres@v0.3.3"
 link_source "$ROOT_DIR" deck
 if [ -d "$winres" ]; then

@@ -79,7 +79,6 @@ const state = {
   openAtLogin: false,
   startupAvailable: false,
   systemDark: matchMedia('(prefers-color-scheme: dark)').matches,
-  windowMaximized: false,
   busy: null, // { id, action, scope? }
   batchProgress: null,
   batchRunning: false,
@@ -280,12 +279,6 @@ function renderMenus() {
   }
 }
 
-function windowMaximizeIcon(maximized) {
-  return maximized
-    ? '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" shape-rendering="crispEdges" aria-hidden="true"><path d="M3.5 3.5V1.5h7v7h-2M1.5 3.5h7v7h-7z"></path></svg>'
-    : '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" shape-rendering="crispEdges" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9"></rect></svg>'
-}
-
 function renderTitlebar() {
   const bar = shell.titlebar
   bar.textContent = ''
@@ -294,28 +287,6 @@ function renderTitlebar() {
   breadcrumb.appendChild(html('span', '', icon('chevronRight', 13)))
   breadcrumb.appendChild(el('span', '', pageTitle()))
   bar.appendChild(breadcrumb)
-  const right = el('div', 'titlebar-right')
-  if (state.platform !== 'darwin') {
-    const controls = el('div', 'window-controls')
-    const minimize = el('button', 'window-minimize')
-    minimize.setAttribute('aria-label', '最小化')
-    minimize.innerHTML = icon('minus', 15)
-    minimize.addEventListener('click', () => { void windowAction('minimize') })
-    const maximize = el('button', 'window-maximize')
-    maximize.setAttribute('aria-label', state.windowMaximized ? '还原' : '最大化')
-    maximize.title = state.windowMaximized ? '还原' : '最大化'
-    maximize.innerHTML = windowMaximizeIcon(state.windowMaximized)
-    maximize.addEventListener('click', () => { void windowAction('maximize') })
-    const close = el('button', 'window-close')
-    close.setAttribute('aria-label', '关闭窗口')
-    close.innerHTML = icon('x', 16)
-    close.addEventListener('click', () => { void windowAction('close') })
-    controls.appendChild(minimize)
-    controls.appendChild(maximize)
-    controls.appendChild(close)
-    right.appendChild(controls)
-  }
-  bar.appendChild(right)
 }
 
 function pageTitle() {
@@ -995,7 +966,7 @@ function renderTerminalSection() {
   const list = el('div', 'settings-list')
   const error = terminalFontError(state.terminal.fontFamily)
   const expanded = state.terminalExpanded
-  const font = FontControl({ id: 'terminal-fontFamily', label: 'Windows Terminal 字体', value: state.terminal.fontFamily, fonts: state.fontOptions, disabled: !state.ready || !!state.bootError, error, onChange: value => updateTerminalFont(value) })
+  const font = FontControl({ id: 'terminal-fontFamily', label: 'Windows Terminal 字体', value: state.terminal.fontFamily, fonts: state.fontOptions, disabled: !state.ready || !!state.bootError, error, onChange: value => updateTerminal('fontFamily', value) })
   const fontRow = SettingRow('字体', 'terminal-fontFamily', error, font.node)
   // 与 Harness 页的配置列表一致：箭头放在名称左侧，展开后在下方列出写入的配置文件。
   const label = el('div', 'setting-label')
@@ -1040,7 +1011,7 @@ function renderTerminalSection() {
     list.appendChild(configList)
   }
   const fontSizeError = terminalFontSizeError(state.terminal.fontSize)
-  const fontSize = PixelControl({ id: 'terminal-fontSize', min: 6, max: 72, unit: 'pt', value: state.terminal.fontSize, disabled: !state.ready || !!state.bootError, invalid: !!fontSizeError, describedBy: fontSizeError ? 'terminal-fontSize-error' : undefined, onInput: value => updateTerminalFontSize(Number(value)) })
+  const fontSize = PixelControl({ id: 'terminal-fontSize', min: 6, max: 72, unit: 'pt', value: state.terminal.fontSize, disabled: !state.ready || !!state.bootError, invalid: !!fontSizeError, describedBy: fontSizeError ? 'terminal-fontSize-error' : undefined, onInput: value => updateTerminal('fontSize', Number(value)) })
   list.appendChild(SettingRow('字号', 'terminal-fontSize', fontSizeError, fontSize.node))
   const fontWeightError = terminalFontWeightError(state.terminal.fontWeight)
   const weight = el('input', 'field-input number-input')
@@ -1053,10 +1024,10 @@ function renderTerminalSection() {
   weight.disabled = !state.ready || !!state.bootError
   if (fontWeightError) weight.setAttribute('aria-invalid', 'true')
   if (fontWeightError) weight.setAttribute('aria-describedby', 'terminal-fontWeight-error')
-  weight.addEventListener('input', () => updateTerminalFontWeight(Number(weight.value)))
+  weight.addEventListener('input', () => updateTerminal('fontWeight', Number(weight.value)))
   list.appendChild(SettingRow('字重', 'terminal-fontWeight', fontWeightError, weight))
   const sizeError = terminalWindowSizeError(state.terminal.windowSize)
-  const size = FontControl({ id: 'terminal-windowSize', label: 'Windows Terminal 窗口大小', value: state.terminal.windowSize, fonts: state.terminal.windowSizeOptions, disabled: !state.ready || !!state.bootError, error: sizeError, onChange: value => updateTerminalWindowSize(value) })
+  const size = FontControl({ id: 'terminal-windowSize', label: 'Windows Terminal 窗口大小', value: state.terminal.windowSize, fonts: state.terminal.windowSizeOptions, disabled: !state.ready || !!state.bootError, error: sizeError, onChange: value => updateTerminal('windowSize', value) })
   size.node.classList.add('numeric-width')
   list.appendChild(SettingRow('窗口大小', 'terminal-windowSize', sizeError, size.node))
   section.appendChild(list)
@@ -1073,85 +1044,35 @@ function refreshTerminalConfigs() {
   }).finally(() => { if (state.active === 'settings' && state.terminalExpanded) schedulePage() })
 }
 
-let terminalTimer = null
-let terminalRevision = 0
-
-function updateTerminalFont(value) {
-  state.terminal = { ...state.terminal, fontFamily: value }
-  clearTimeout(terminalTimer)
-  if (terminalFontError(value)) return
-  // 输入时合并修改，避免每个按键都改写 Windows Terminal 配置。
-  terminalTimer = setTimeout(() => {
-    const revision = ++terminalRevision
-    persist('terminal', async () => {
-      const result = await api('terminal', { fontFamily: value })
-      if (revision !== terminalRevision) return
-      state.terminalConfigs = result.configs
-      state.terminalConfigsError = ''
-      state.notice = { text: result.message, error: !result.success }
-      renderToast()
-    })
-  }, 600)
+const terminalFields = {
+  fontFamily: { domain: 'terminal', path: 'terminal', validate: terminalFontError },
+  fontSize: { domain: 'terminalFontSize', path: 'terminal-font-size', validate: terminalFontSizeError },
+  fontWeight: { domain: 'terminalFontWeight', path: 'terminal-font-weight', validate: terminalFontWeightError },
+  windowSize: { domain: 'terminalWindowSize', path: 'terminal-window-size', validate: terminalWindowSizeError },
 }
+const terminalEdits = new Map()
 
-let terminalFontSizeTimer = null
-let terminalFontSizeRevision = 0
-
-function updateTerminalFontSize(value) {
-  state.terminal = { ...state.terminal, fontSize: value }
-  clearTimeout(terminalFontSizeTimer)
-  if (terminalFontSizeError(value)) return
-  terminalFontSizeTimer = setTimeout(() => {
-    const revision = ++terminalFontSizeRevision
-    persist('terminalFontSize', async () => {
-      const result = await api('terminal-font-size', { fontSize: value })
-      if (revision !== terminalFontSizeRevision) return
+function updateTerminal(key, value) {
+  const { domain, path, validate } = terminalFields[key]
+  state.terminal = { ...state.terminal, [key]: value }
+  clearTimeout(terminalEdits.get(key)?.timer)
+  terminalEdits.delete(key)
+  if (validate(value)) return
+  const save = () => {
+    clearTimeout(timer)
+    terminalEdits.delete(key)
+    persist(domain, async () => {
+      const revision = saveRevisions[domain]
+      const result = await api(path, { [key]: value })
+      if (revision !== saveRevisions[domain]) return
       state.terminalConfigs = result.configs
       state.terminalConfigsError = ''
       state.notice = { text: result.message, error: !result.success }
       renderToast()
     })
-  }, 600)
-}
-
-let terminalFontWeightTimer = null
-let terminalFontWeightRevision = 0
-
-function updateTerminalFontWeight(value) {
-  state.terminal = { ...state.terminal, fontWeight: value }
-  clearTimeout(terminalFontWeightTimer)
-  if (terminalFontWeightError(value)) return
-  terminalFontWeightTimer = setTimeout(() => {
-    const revision = ++terminalFontWeightRevision
-    persist('terminalFontWeight', async () => {
-      const result = await api('terminal-font-weight', { fontWeight: value })
-      if (revision !== terminalFontWeightRevision) return
-      state.terminalConfigs = result.configs
-      state.terminalConfigsError = ''
-      state.notice = { text: result.message, error: !result.success }
-      renderToast()
-    })
-  }, 600)
-}
-
-let terminalSizeTimer = null
-let terminalSizeRevision = 0
-
-function updateTerminalWindowSize(value) {
-  state.terminal = { ...state.terminal, windowSize: value }
-  clearTimeout(terminalSizeTimer)
-  if (terminalWindowSizeError(value)) return
-  terminalSizeTimer = setTimeout(() => {
-    const revision = ++terminalSizeRevision
-    persist('terminalWindowSize', async () => {
-      const result = await api('terminal-window-size', { windowSize: value })
-      if (revision !== terminalSizeRevision) return
-      state.terminalConfigs = result.configs
-      state.terminalConfigsError = ''
-      state.notice = { text: result.message, error: !result.success }
-      renderToast()
-    })
-  }, 600)
+  }
+  const timer = setTimeout(save, 600)
+  terminalEdits.set(key, { timer, save })
 }
 
 // ---- 持久化 ----
@@ -1322,16 +1243,16 @@ function endMenuDrag() {
 }
 
 // ---- 窗口与操作 ----
-async function windowAction(action) {
-  if (action === 'close') {
+async function beforeClose() {
+  // 原生关闭按钮和 Alt+F4 都会进入这里，包括输入框仍在等待合并写入时。
+  while (terminalEdits.size || pending.size) {
+    for (const edit of terminalEdits.values()) edit.save()
     await Promise.all([...pending])
-    if (Object.keys(saveErrorsRef.current).length) {
-      state.notice = { text: '自动保存失败，请修正设置后再关闭窗口。', error: true }
-      renderToast()
-      return
-    }
   }
-  void api('window', { action })
+  if (!Object.keys(saveErrorsRef.current).length) return true
+  state.notice = { text: '自动保存失败，请修正设置后再关闭窗口。', error: true }
+  renderToast()
+  return false
 }
 
 async function chooseExecutable(id) {
@@ -1552,10 +1473,9 @@ async function bootstrap() {
   try {
     const data = await api('bootstrap')
     state.desktop = data.desktop
-    // 桌面标记来自后端；在读取完成后加载原生标题栏、拖动与缩放运行时。
     if (state.desktop) {
-      const { Events } = await import('/wails/runtime.js')
-      Events.On('deck:notice', refreshNotices)
+      window.mygo.on('deck:notice', refreshNotices)
+      window.deckBeforeClose = beforeClose
     }
     state.platform = data.platform
     state.version = data.version
@@ -1569,7 +1489,6 @@ async function bootstrap() {
     state.menuOrder = normalizeMenuOrder(data.preferences.menuOrder)
     state.openAtLogin = data.openAtLogin
     state.startupAvailable = data.startupAvailable
-    state.windowMaximized = data.windowMaximized
     state.configWarning = data.configWarning || ''
     state.ready = true
   } catch (error) {
@@ -1607,7 +1526,6 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', event => {
 // 回到窗口时刷新缓存与检测。
 // Harness 数据只在 Harness 页可见时刷新；其他页面回到窗口不扫描配置，进入 Harness 页时再刷新过期数据。
 window.addEventListener('focus', () => {
-  refreshWindowState()
   if (state.active === 'harness') harnessPage?.refreshStale()
   if (state.active === 'usage') usagePage?.refreshStale()
   if (!state.busy && !document.hidden && ['settings', 'start', 'harness', 'usage'].indexOf(state.active) === -1) {
@@ -1615,23 +1533,6 @@ window.addEventListener('focus', () => {
   }
   if (state.active === 'settings' && !document.hidden) void refreshTerminalConfigs()
 })
-
-// 最大化、还原和贴靠都会改变窗口尺寸，只在尺寸变化后查询状态，不再定时轮询主线程。
-let windowStateTimer = null
-function refreshWindowState() {
-  clearTimeout(windowStateTimer)
-  windowStateTimer = setTimeout(async () => {
-    if (!state.desktop) return
-    try {
-      const data = await api('window/state')
-      if (data.maximized !== state.windowMaximized) {
-        state.windowMaximized = data.maximized
-        renderTitlebar()
-      }
-    } catch { /* 服务未就绪时忽略 */ }
-  }, 120)
-}
-window.addEventListener('resize', refreshWindowState)
 
 // 先订阅再按游标补读启动期间的通知。请求期间到达的多个事件合并为一次补读。
 let noticeCursor = 0

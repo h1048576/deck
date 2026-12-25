@@ -2,7 +2,7 @@
 
 deck 是一个 Windows 桌面工具，用于集中启动 AI 编程应用、调整应用界面，以及管理本地 AI 工具的指令、技能、模型和 MCP 配置。
 
-基于 Go 和 Wails v3 构建，前端使用原生 JavaScript / CSS，界面和辅助脚本内嵌在可执行文件中，无需安装 Node.js 或单独部署前端。
+基于 Go 和 [MyGo](https://github.com/egoist/mygo) 构建，前端使用原生 JavaScript / CSS，界面和辅助脚本内嵌在可执行文件中，无需安装 Node.js 或单独部署前端。
 
 ## 快速开始
 
@@ -60,13 +60,26 @@ deck 不包含受管应用，请先安装需要使用的 AI 编程工具。发�
 
 ## 构建
 
-需要 Go 1.25 或更高版本。以下命令在项目根目录的 PowerShell 中执行。
+项目的最低 Go 版本为 1.27.3，构建脚本按根目录的 `.go-version` 选择具体版本（当前为 1.27.5）。脚本优先从 `G_HOME/versions/<版本>` 查找已安装的 Go，未设置 `G_HOME` 时使用 `~/.g`。也可以在 PATH 中提供相同版本的 Go。
+
+构建时无需执行 `g use`。脚本只在构建期间切换环境，直接在终端输入 `go` 仍使用原来的配置。
+
+### Git Bash 快速构建
+
+```bash
+./run_mygo.sh                  # 构建并启动
+./run_mygo.sh --no-run         # 只构建
+./run_mygo.sh -v 0.1.0 -n      # 指定应用版本
+```
+
+`run_mygo.sh` 通过 Go Modules 生成 `dist/deck.exe` 和 `dist/deck-cli.exe`。原有 `run.sh` 保留临时 GOPATH 构建方式，生成 `dist/deck.exe` 和 `~/.deck/deck-cli.exe`。重新构建前，脚本会请求关闭同一路径下运行的桌面程序。
+
+其他 Go 命令也可以使用项目版本，例如 Git Bash 中的 `bash build/go.sh version` 或 PowerShell 中的 `.\build\go.ps1 version`。
 
 ### 开发构建
 
 ```powershell
-$env:GO111MODULE = 'on'
-go build -o deck.exe .
+.\build\go.ps1 build -o deck.exe .
 .\deck.exe
 ```
 
@@ -97,12 +110,13 @@ make release-windows VERSION=0.0.1
 ### 浏览器预览
 
 ```powershell
-$env:GO111MODULE = 'on'
-go build -tags nogui -o deck-serve.exe .
+.\build\go.ps1 build -tags nogui -o deck-serve.exe .
 .\deck-serve.exe serve
 ```
 
-然后在浏览器中打开 `http://127.0.0.1:3420`。也可通过 `serve 127.0.0.1:3421` 指定地址。浏览器模式用于界面调试，窗口控制和桌面文件选择等功能需要桌面版本。
+桌面端使用 MyGo 内置协议访问内嵌页面和 JSON API，无需监听 HTTP 端口。浏览器预览和 CLI 均不链接 MyGo。
+
+启动预览后在浏览器中打开 `http://127.0.0.1:3420`。也可通过 `serve 127.0.0.1:3421` 指定地址。浏览器模式用于界面调试，窗口控制和桌面文件选择等功能需要桌面版本。
 
 查看版本：
 
@@ -238,7 +252,8 @@ internal/appdir/            数据目录、配置迁移和路径定位
 internal/settings/          设置校验、自动保存和原子写入
 internal/jsonc/             保留注释与格式的 JSONC 编辑器
 internal/harnesscfg/        指令、技能、模型和 MCP 配置管理
-internal/gui/               Wails 窗口、JSON API、应用管理和界面注入
+internal/desktop/           MyGo 窗口、单实例、原生对话框和事件通知
+internal/gui/               共享 JSON API、浏览器预览、应用管理和界面注入
 internal/gui/assets/        内嵌 JavaScript、CSS 和图标
 internal/gui/scripts/       内嵌应用启动与进程管理脚本
 build/build-windows.ps1     Windows 发布构建与打包脚本
