@@ -1,8 +1,9 @@
 // Harness 页：AGENTS.md 同步、Models、MCPs。
 import { el, html, icon } from './controls.js'
+import { ModelDialog } from './modal.js'
 import { api, messageOf } from './api.js'
 import { agentsResource, modelsResource, mcpsResource, displayHarnessPath } from './resources.js'
-import { ModelEditorDialog, McpEditorDialog, ModelBatchDialog, ModelDialog, DEFAULT_MODEL_BASE_URL } from './dialogs.js'
+import { ModelEditorDialog, McpEditorDialog, ModelBatchDialog, DEFAULT_MODEL_BASE_URL } from './dialogs.js'
 
 const MODEL_HARNESSES = ['claude', 'droid', 'dsh', 'pi']
 const MODEL_PATHS = { claude: '~/.claude/settings.json', droid: '~/.factory/settings.json', dsh: '~/.dsh/profiles/{desktop,web}/cordis.patch.yml', pi: '~/.pi/agent/models.json' }
@@ -166,19 +167,44 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
     return button
   }
 
+  // 各区块独立更新，保留未变化列表的节点、焦点和拖拽状态。
+  function section(draw) {
+    const root = el('div')
+    root.style.display = 'contents'
+    container.appendChild(root)
+    let previous
+    return (...inputs) => {
+      if (previous && inputs.every((value, i) => previous[i] === value)) return
+      previous = inputs
+      root.replaceChildren()
+      draw(root)
+    }
+  }
+  const agentsView = section(renderAgents)
+  const modelsView = section(renderModelsSection)
+  const mcpsView = section(renderMcpsSection)
+  const resultView = section(renderResult)
+
   function render() {
     if (renderFrame) { cancelAnimationFrame(renderFrame); renderFrame = 0 }
     if (!container.isConnected) return
-    container.textContent = ''
-    const agents = agentsSnapshot ? agentsSnapshot.data.agentsSource : { path: '~/.claude/CLAUDE.md', exists: false }
-    const agentsLoading = agentsSnapshot ? agentsSnapshot.loading : false
     state.locked = isDisabled() || !!state.operation
+    const shared = [state.locked, state.operation, hasDialog()]
+    agentsView(agentsSnapshot, ...shared)
+    modelsView(modelsSnapshot, state.modelsSectionOpen, state.modelsError,
+      ...MODEL_HARNESSES.map(id => state.modelsExpanded[id]), ...shared)
+    mcpsView(mcpsSnapshot, state.mcpsSectionOpen, state.mcpsError,
+      ...MCP_IDS.map(id => state.mcpsExpanded[id]), ...shared)
+    resultView(state.result)
+  }
 
+  function renderAgents(root) {
+    const agents = agentsSnapshot.data.agentsSource
     if (agentsSnapshot && agentsSnapshot.error) {
       const banner = el('div', 'error-banner')
       banner.setAttribute('role', 'alert')
       banner.textContent = `读取 Harness 失败：${agentsSnapshot.error}`
-      container.appendChild(banner)
+      root.appendChild(banner)
     }
 
     // ---- 指令 (AGENTS.md) ----
@@ -212,17 +238,16 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
     const note = el('p', 'operation-note')
     note.textContent = `以 Claude 的 CLAUDE.md 为源文件，同步为 .factory、.codex、.agents、.dsh 下的 AGENTS.md。${agents.exists ? '' : '源文件未找到。'}`
     agentsSection.appendChild(note)
-    container.appendChild(agentsSection)
+    root.appendChild(agentsSection)
+  }
 
-    renderModelsSection(container)
-    renderMcpsSection(container)
-
+  function renderResult(root) {
     if (state.result) {
       const resultLine = html('div', `harness-result ${state.result.success ? 'success' : 'error'}`,
         `${icon(state.result.success ? 'check' : 'circleAlert', 16)}<span></span>`)
       resultLine.setAttribute('role', 'status')
       resultLine.querySelector('span').textContent = state.result.message
-      container.appendChild(resultLine)
+      root.appendChild(resultLine)
     }
   }
 
@@ -419,10 +444,16 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
       const bounds = list.getBoundingClientRect()
       const viewport = document.getElementById('main-content').getBoundingClientRect()
       if (x < bounds.left || x > bounds.right || y < Math.max(bounds.top, viewport.top) || y > Math.min(bounds.bottom, viewport.bottom)) return null
-      const rows = Array.from(list.querySelectorAll('[data-model-index]'))
-      const before = rows.find(candidate => { const rect = candidate.getBoundingClientRect(); return y < rect.top + rect.height / 2 })
-      const target = before ?? rows[rows.length - 1]
-      return target ? { index: Number(target.dataset.modelIndex), after: !before } : null
+      const rows = list.children
+      let lo = 0, hi = rows.length
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1
+        const rect = rows[mid].getBoundingClientRect()
+        if (y < rect.top + rect.height / 2) hi = mid
+        else lo = mid + 1
+      }
+      const node = rows[lo] ?? rows[lo - 1]
+      return node ? { node, index: Number(node.dataset.modelIndex), after: lo === rows.length } : null
     }
     handle.addEventListener('pointerdown', event => {
       if (handle.disabled || source.models.length < 2 || event.button !== 0) return
@@ -440,11 +471,10 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
         row.classList.add('model-drag-source')
       }
       const target = targetAt(event.clientX, event.clientY)
-      Array.from(list.querySelectorAll('[data-model-index]')).forEach(node => {
-        const isTarget = target && Number(node.dataset.modelIndex) === target.index
-        node.classList.toggle('model-drop-after', !!isTarget && target.after)
-        node.classList.toggle('model-drop-before', !!isTarget && !target.after)
-      })
+      if (drag.target?.node === target?.node && drag.target?.after === target?.after) return
+      drag.target?.node.classList.remove('model-drop-after', 'model-drop-before')
+      drag.target = target
+      target?.node.classList.add(target.after ? 'model-drop-after' : 'model-drop-before')
     })
     const reorder = (index, target) => {
       if (index === target.index) return
@@ -461,7 +491,7 @@ export function createHarnessPage({ onBusyChange, onNotice, isDisabled }) {
       drag = null
       list.classList.remove('model-list-dragging')
       row.classList.remove('model-drag-source')
-      Array.from(list.querySelectorAll('[data-model-index]')).forEach(node => node.classList.remove('model-drop-after', 'model-drop-before'))
+      current?.target?.node.classList.remove('model-drop-after', 'model-drop-before')
       if (current && handle.hasPointerCapture(current.pointerId)) handle.releasePointerCapture(current.pointerId)
     }
     const finish = event => {

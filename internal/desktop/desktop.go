@@ -19,6 +19,19 @@ var icon []byte
 
 var notice = mygo.NewEvent[bool]("deck:notice")
 
+type batchUpdate struct {
+	RequestID int               `json:"requestId"`
+	Progress  gui.BatchProgress `json:"progress"`
+}
+
+var batchEvent = mygo.NewEvent[batchUpdate]("deck:batch")
+
+func (w *window) NotifyBatch(requestID int, progress gui.BatchProgress) {
+	if err := batchEvent.Emit(w.Window, batchUpdate{RequestID: requestID, Progress: progress}); err != nil {
+		log.Printf("推送批量进度失败: %+v", err)
+	}
+}
+
 type window struct {
 	*mygo.Window
 	checkingClose bool

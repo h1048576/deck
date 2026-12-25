@@ -1,9 +1,7 @@
 // deck 前端入口：外壳、页面切换、批量操作、设置持久化。
 import { el, html, icon, SettingRow, Switch, PixelControl, DimensionControl, SelectControl, FontControl } from './controls.js'
 import { api, messageOf } from './api.js'
-import { createHarnessPage } from './harnesspage.js'
-import { createUsagePage } from './usagepage.js'
-import { ModelDialog } from './dialogs.js'
+import { ModelDialog } from './modal.js'
 
 // ---- 常量 ----
 const FEATURES = [
@@ -82,6 +80,7 @@ const state = {
   busy: null, // { id, action, scope? }
   batchProgress: null,
   batchRunning: false,
+  batchRequest: 0,
   batchError: '',
   selectedApplications: [],
   advanced: false,
@@ -332,9 +331,9 @@ function renderShell() {
 }
 
 // ---- 页面渲染 ----
-const pages = { start: el('div', 'settings-page global-page'), app: el('div'), harness: null, settings: el('div', 'settings-page app-settings-page') }
+const pages = { settings: el('div', 'settings-page app-settings-page') }
 
-// 异步回调（保存、检测、轮询）合并到下一帧重绘，避免同一帧内多次整页重建。
+// 异步回调（保存、批量进度）合并到下一帧重绘，避免同一帧内多次整页重建。
 let pageFrame = 0
 function schedulePage() {
   if (!pageFrame) pageFrame = requestAnimationFrame(() => { pageFrame = 0; renderPage() })
@@ -348,7 +347,7 @@ function capturePageFocus() {
   const id = active instanceof HTMLElement && active.id && shell.pageContainer.contains(active) ? active.id : ''
   const selection = id && typeof active.selectionStart === 'number' ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null
   return () => {
-    scroller.scrollTop = scrollTop
+    if (scrollTop) scroller.scrollTop = scrollTop
     if (!id) return
     const next = document.getElementById(id)
     if (!(next instanceof HTMLElement) || next === active || next.disabled || !shell.pageContainer.contains(next)) return
@@ -387,7 +386,6 @@ function renderPage() {
   titleGroup.appendChild(el('h1', '', pageTitle()))
   header.appendChild(titleGroup)
   if (state.active === 'usage') {
-    if (!usagePage) usagePage = createUsagePage()
     header.appendChild(usagePage.actions)
   } else if (!['settings', 'start', 'harness'].includes(state.active)) {
     const actions = el('div', 'page-header-actions')
@@ -415,16 +413,8 @@ function renderPage() {
 
   if (state.active === 'start') container.appendChild(renderStartPage())
   else if (state.active === 'harness') {
-    if (!harnessPage) {
-      harnessPage = createHarnessPage({
-        onBusyChange: value => { state.busy = value ? { id: 'harness', action: 'manage' } : null; renderShell() },
-        onNotice: (text, error) => { state.notice = text ? { text, error } : null; renderToast() },
-        isDisabled: () => !!state.busy || !state.ready || !!state.bootError,
-      })
-      harnessPage.setInitialCollapse(state.harnessSettings)
-    }
     container.appendChild(harnessPage.node)
-    // 订阅回调在节点挂载前触发过 render（isConnected=false 被跳过），挂载后补绘一次；数据刷新只在进入页面和回到窗口时进行。
+    // 离开页面时资源仍可更新，重新挂载时只补绘有变化的区块。
     harnessPage.render()
   } else if (state.active === 'usage') {
     container.appendChild(usagePage.node)
@@ -568,15 +558,54 @@ function requestDetection(id, force = true) {
   if (existing) return existing
   if (!force && detectionFresh(state.detectionCache.get(key))) return Promise.resolve()
   state.detectionCache.set(key, { installation: state.detectionCache.get(key)?.installation ?? null, error: '', checking: true, checked: false, checkedAt: 0 })
-  const isActive = state.active === id
-  if (isActive) schedulePage()
+  refreshDetection(id, key)
   const request = api('detect', { featureId: id, path: settings.executablePath, force }).then(installation => {
     state.detectionCache.set(key, { installation, error: '', checking: false, checked: true, checkedAt: Date.now() })
   }).catch(error => {
     state.detectionCache.set(key, { installation: null, error: messageOf(error), checking: false, checked: true, checkedAt: Date.now() })
-  }).finally(() => { state.detectionRequests.delete(key); if (state.active === id) schedulePage() })
+  }).finally(() => { state.detectionRequests.delete(key); refreshDetection(id, key) })
   state.detectionRequests.set(key, request)
   return request
+}
+
+// 检测结果只影响连接区和三个操作按钮，输入框和展开状态无需重建。
+function refreshDetection(id, key) {
+  if (state.active !== id || detectionKey(id) !== key) return
+  const page = shell.pageContainer
+  const value = page.querySelector('.installation-value')
+  if (!value) return
+  const detection = state.detectionCache.get(key)
+  const { installation, checking, error } = detection
+  const disabled = !state.desktop || !!state.busy || !state.ready || !!state.bootError
+  const errors = settingsErrors(state.applications[id])
+  const missing = detection.checked && !installation
+  const invalid = Object.keys(errors).length > 0
+  value.classList.toggle('connected', !!installation)
+  value.firstElementChild.textContent = installationText(id, detection)
+  const refresh = value.querySelector('button')
+  refresh.disabled = disabled || checking
+  refresh.querySelector('svg').classList.toggle('spin', checking)
+  const path = page.querySelector('#executablePath')
+  if (path) path.title = installation?.path ?? ''
+  const section = value.closest('section')
+  section.querySelector('.detection-error')?.remove()
+  if (error) {
+    const message = el('p', 'field-error detection-error', error)
+    message.setAttribute('role', 'alert')
+    section.appendChild(message)
+  }
+  const [start, quit] = page.querySelectorAll('.page-header-actions .start-button')
+  start.disabled = disabled || invalid || missing
+  quit.disabled = disabled || !!errors.executablePath || missing
+  const reset = page.querySelector('.reset-normal')
+  if (reset) reset.disabled = disabled || invalid || missing
+}
+
+function installationText(id, detection) {
+  const installation = detection?.installation
+  return installation
+    ? `${installation.name} ${installation.version}`
+    : detection?.checking ? '检测中…' : state.desktop ? `未找到 ${id === 'droid' ? 'Droid / Factory' : pageTitle()}` : '桌面连接未启用'
 }
 
 function renderApplicationPage(id) {
@@ -772,10 +801,7 @@ function renderApplicationPage(id) {
   appSection.appendChild(el('h2', '', '应用'))
   const appList = el('div', 'settings-list')
   const installValue = el('div', `installation-value ${installation ? 'connected' : ''}`)
-  const statusText = installation
-    ? `${installation.name} ${installation.version}`
-    : detecting ? '检测中…' : state.desktop ? `未找到 ${id === 'droid' ? 'Droid / Factory' : pageTitle()}` : '桌面连接未启用'
-  installValue.appendChild(el('span', '', statusText))
+  installValue.appendChild(el('span', '', installationText(id, detection)))
   const redetect = el('button', 'icon-button')
   redetect.title = '重新检测'
   redetect.setAttribute('aria-label', '重新检测')
@@ -860,7 +886,7 @@ function renderApplicationPage(id) {
   actions.appendChild(resetPresets)
   // 字体脚本只在当前页面生效，重启即恢复默认界面，不需要单独入口。
   if (!capability.fontScript) {
-    const resetNormal = el('button', 'text-button')
+    const resetNormal = el('button', 'text-button reset-normal')
     const resetting = state.busy?.id === id && state.busy.action === 'normal'
     resetNormal.innerHTML = resetting ? `${icon('refreshCw', 15, 2, 'spin')}<span>恢复中…</span>` : `${icon('rotateCcw', 15)}<span>恢复默认界面</span>`
     resetNormal.disabled = !state.desktop || disabled || Object.keys(errors).length > 0 || missing
@@ -892,7 +918,7 @@ function renderSettingsPage() {
     state.appearance = candidate
     applyAppearance()
     if (Object.keys(appearanceErrors(candidate)).length === 0) {
-      persist('appearance', () => api('appearance', candidate))
+      persist('appearance', () => api('appearance', candidate), Object.keys(appErrors).length > 0)
     }
   }
 
@@ -1077,6 +1103,31 @@ function updateTerminal(key, value) {
 
 // ---- 持久化 ----
 const pending = new Set()
+const inputSaves = new Map()
+
+// 同一输入域最多有一个写请求在途。连续输入只保留下一份完整快照，防止旧请求后到。
+function saveInput(domain, task) {
+  const current = inputSaves.get(domain)
+  if (current) {
+    current.next = task
+    return current.promise
+  }
+  const queue = { next: task }
+  inputSaves.set(domain, queue)
+  queue.promise = (async () => {
+    try {
+      while (queue.next) {
+        const save = queue.next
+        queue.next = null
+        try { await save() } catch (error) { if (!queue.next) throw error }
+      }
+    } finally {
+      inputSaves.delete(domain)
+    }
+  })()
+  return queue.promise
+}
+
 const saveRevisions = {}
 const pendingRedraw = new Set()
 const saveErrorsRef = { current: {} }
@@ -1086,7 +1137,8 @@ function persist(domain, task, redraw = true) {
   const revision = saveRevisions[domain]
   // 同一应用较晚的输入保存不能吞掉之前开关、单位等控件要求的重绘。
   if (redraw) pendingRedraw.add(domain)
-  const promise = task().then(() => {
+  const saving = domain === 'appearance' || Object.hasOwn(APPLICATIONS, domain) ? saveInput(domain, task) : task()
+  const promise = saving.then(() => {
     if (revision !== saveRevisions[domain]) return
     if (!pendingRedraw.delete(domain) && !state.configWarning && !saveErrorsRef.current[domain]) return
     const next = { ...saveErrorsRef.current }
@@ -1259,8 +1311,9 @@ async function chooseExecutable(id) {
   try {
     const path = await api('choose', { featureId: id })
     if (path) {
-      state.applications[id] = { ...state.applications[id], executablePath: path }
-      persist(id, () => api('save', { featureId: id, settings: state.applications[id] }))
+      const settings = { ...state.applications[id], executablePath: path }
+      state.applications[id] = settings
+      persist(id, () => api('save', { featureId: id, settings }))
       renderPage()
     }
   } catch (error) {
@@ -1333,7 +1386,7 @@ async function runAll(action, ids) {
   const order = state.menuOrder.filter(id => !ids || ids.includes(id))
   if (!order.length) return
   state.batchRunning = true
-  const stopProgress = watchBatchProgress()
+  const requestId = ++state.batchRequest
   state.busy = { id: 'all', action, scope: ids ? 'selected' : 'all' }
   state.notice = null
   state.batchError = ''
@@ -1342,20 +1395,44 @@ async function runAll(action, ids) {
   try {
     await Promise.all([...pending])
     if (action !== 'exit' && Object.keys(saveErrorsRef.current).length) throw new Error('自动保存失败，请修正设置后再执行全局操作。')
-    const result = await api('run-all', { action, ids: ids ? order : undefined })
+    const result = await api('run-all', { requestId, action, ids: ids ? order : undefined })
     state.batchProgress = { action, applicationIds: order, stages: {}, currentIds: [], completed: result.results.length, total: order.length, results: result.results }
   } catch (error) {
     state.batchProgress = null
     state.batchError = messageOf(error)
   } finally {
-    stopProgress()
     state.batchRunning = false
     state.busy = null
     renderShell(); renderToast()
   }
 }
 
-function setActive(id) {
+// 首次进入时再加载管理页和用量页；快速切换时丢弃过期的导航。
+let navigation = 0
+async function setActive(id) {
+  const current = ++navigation
+  try {
+    if (id === 'harness' && !harnessPage) {
+      const { createHarnessPage } = await import('./harnesspage.js')
+      if (current !== navigation) return
+      harnessPage = createHarnessPage({
+        onBusyChange: value => { state.busy = value ? { id: 'harness', action: 'manage' } : null; renderShell() },
+        onNotice: (text, error) => { state.notice = text ? { text, error } : null; renderToast() },
+        isDisabled: () => !!state.busy || !state.ready || !!state.bootError,
+      })
+      harnessPage.setInitialCollapse(state.harnessSettings)
+    } else if (id === 'usage' && !usagePage) {
+      const { createUsagePage } = await import('./usagepage.js')
+      if (current !== navigation) return
+      usagePage = createUsagePage()
+    }
+  } catch (error) {
+    if (current === navigation) {
+      state.notice = { text: messageOf(error), error: true }
+      renderToast()
+    }
+    return
+  }
   if (id !== 'usage') usagePage?.pause()
   state.active = id
   state.advanced = false
@@ -1446,8 +1523,9 @@ function confirmRestore() {
     renderPage()
   } else {
     const id = request.target
-    state.applications[id] = { ...DEFAULT_APPLICATIONS[id] }
-    persist(id, () => api('save', { featureId: id, settings: state.applications[id] }))
+    const settings = { ...DEFAULT_APPLICATIONS[id] }
+    state.applications[id] = settings
+    persist(id, () => api('save', { featureId: id, settings }))
     renderPage()
   }
 }
@@ -1475,6 +1553,11 @@ async function bootstrap() {
     state.desktop = data.desktop
     if (state.desktop) {
       window.mygo.on('deck:notice', refreshNotices)
+      window.mygo.on('deck:batch', ({ requestId, progress }) => {
+        if (!state.batchRunning || state.batchRequest !== requestId) return
+        state.batchProgress = progress
+        if (state.active === 'start') schedulePage()
+      })
       window.deckBeforeClose = beforeClose
     }
     state.platform = data.platform
@@ -1562,27 +1645,5 @@ async function refreshNotices() {
   }
 }
 document.addEventListener('visibilitychange', refreshNotices)
-
-// 定时器只随本次批量操作存活，忽略结束后才返回的进度。
-function watchBatchProgress() {
-  let previous = ''
-  let stopped = false
-  let reading = false
-  const timer = setInterval(async () => {
-    if (reading || document.hidden) return
-    reading = true
-    try {
-      const data = await api('batch/progress')
-      if (stopped || !data.progress || !data.active) return
-      const text = JSON.stringify(data.progress)
-      if (text === previous) return
-      previous = text
-      state.batchProgress = data.progress
-      schedulePage()
-    } catch { /* 忽略 */ }
-    finally { reading = false }
-  }, 400)
-  return () => { stopped = true; clearInterval(timer) }
-}
 
 void bootstrap()

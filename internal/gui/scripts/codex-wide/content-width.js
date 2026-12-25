@@ -112,8 +112,8 @@
   };
   const relevant = (node) => node instanceof Element && (node.matches(trackedSelector) || !!node.querySelector(trackedSelector));
   const observer = new MutationObserver((records) => {
-    if (records.some((record) => {
-      if (record.type === 'childList') return [...record.addedNodes, ...record.removedNodes].some(relevant);
+    if (!frame && records.some((record) => {
+      if (record.type === 'childList') return Array.prototype.some.call(record.addedNodes, relevant) || Array.prototype.some.call(record.removedNodes, relevant);
       if (record.attributeName === 'aria-pressed') return record.target.matches(toggleSelector);
       return record.attributeName === 'data-summary-panel-variant' || relevant(record.target);
     })) schedule();

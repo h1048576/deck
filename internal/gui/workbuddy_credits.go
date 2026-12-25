@@ -335,7 +335,7 @@ func creditsInjection(id string, enabled bool) string {
 }
 
 func watchWorkbuddyCredits(conn *pageConnection) {
-	watchUsage(conn, "__wideWorkbuddyCredits", loadWorkbuddyCredits)
+	watchUsage(conn, "__wideWorkbuddyCredits", workbuddyUsage)
 }
 
 func loadWorkbuddyCredits() workbuddyCredits {

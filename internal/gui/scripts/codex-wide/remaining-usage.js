@@ -1,6 +1,6 @@
 (() => {
   const key = '__deckRemainingUsage';
-  if (window[key]?.version === 5) {
+  if (window[key]?.version === 6) {
     window[key].scan();
     return;
   }
@@ -50,9 +50,12 @@
   const getQuery = client => {
     const queries = client?.getQueryCache().findAll({ predicate: isUsageQuery }) || [];
     // 只读取仍被当前界面订阅的账号，避免切换账号后展示旧缓存。
-    const observed = queries.filter(query => query.getObserversCount() > 0);
-    return observed.sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0] ||
-      queries.find(query => query.queryKey.length === 1);
+    let latest, fallback;
+    for (const query of queries) {
+      if (!fallback && query.queryKey.length === 1) fallback = query;
+      if (query.getObserversCount() > 0 && (!latest || query.state.dataUpdatedAt > latest.state.dataUpdatedAt)) latest = query;
+    }
+    return latest || fallback;
   };
   const findClient = (element) => {
     const fiberKey = Object.keys(element).find(name => name.startsWith('__reactFiber'));
@@ -109,7 +112,8 @@
   const render = (control) => {
     const buckets = windows(control.client);
     text(control.value, buckets.map(percent).join('|'));
-    control.button.setAttribute('aria-label', `剩余用量：${buckets.map((w, i) => `${label(w, i)} ${percent(w)}`).join('，')}`);
+    const description = `剩余用量：${buckets.map((w, i) => `${label(w, i)} ${percent(w)}`).join('，')}`;
+    if (control.button.getAttribute('aria-label') !== description) control.button.setAttribute('aria-label', description);
     if (active === control) {
       buckets.forEach((w, i) => {
         text(rows[i].name, label(w, i));
@@ -224,7 +228,7 @@
       }
     }
   }, 60000);
-  window[key] = { version: 5, scan: schedule, observer, timer, dispose() {
+  window[key] = { version: 6, scan: schedule, observer, timer, dispose() {
     disposed = true;
     observer.disconnect();
     clearInterval(timer);

@@ -86,5 +86,5 @@ func loadDroidUsage() droidUsage {
 }
 
 func watchDroidUsage(conn *pageConnection) {
-	watchUsage(conn, "__deckDroidUsage", loadDroidUsage)
+	watchUsage(conn, "__deckDroidUsage", droidLimits)
 }

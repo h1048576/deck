@@ -1,7 +1,7 @@
 (() => {
   const key = '__deckCodexModelSelector';
   const configured = __DECK_MODEL_SELECTOR__;
-  if (window[key]?.version === 5) {
+  if (window[key]?.version === 6) {
     window[key].configure(configured);
     return;
   }
@@ -322,13 +322,18 @@
     // 只扫描模型控件，合并同批通知；后台窗口也能及时同步快捷键切换结果。
     queueMicrotask(scan);
   };
+  const observedControls = `${nativeSelector},.deck-current-project`;
+  const touchesControl = node => node.nodeType === 1 &&
+    (node.matches(observedControls) || node.querySelector(observedControls));
   const observer = new MutationObserver(records => {
+    if (scheduled) return;
     const relevant = records.some(record => {
       const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
       if (target?.closest('.deck-model-selector-trigger,.deck-model-selector-panel')) return false;
       if (target?.closest(nativeSelector)) return true;
-      return [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1 &&
-        (node.matches(`${nativeSelector},.deck-current-project`) || node.querySelector(`${nativeSelector},.deck-current-project`)));
+      return record.type === 'childList' &&
+        (Array.prototype.some.call(record.addedNodes, touchesControl) ||
+         Array.prototype.some.call(record.removedNodes, touchesControl));
     });
     if (relevant) schedule();
   });
@@ -347,7 +352,7 @@
     entries = (Array.isArray(values) ? values : Object.entries(values || {})).filter(([name, value]) => name.trim() && typeof value?.model === 'string' && typeof value?.reasoningEffort === 'string');
     scan();
   };
-  window[key] = { version: 5, configure, scan: schedule, dispose() {
+  window[key] = { version: 6, configure, scan: schedule, dispose() {
     disposed = true;
     observer.disconnect();
     window.removeEventListener('keydown', handleMenuKey, true);

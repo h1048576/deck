@@ -103,7 +103,7 @@ func (h *Host) registerApplications(mux *http.ServeMux) {
 				h.pushNotice(JobResult{Success: false, Message: message})
 			}
 		}
-		if err := <-h.store.Update(func(current settings.Preferences) settings.Preferences {
+		if err := h.store.UpdateNow(func(current settings.Preferences) settings.Preferences {
 			current.Applications[id] = parsed
 			return current
 		}); err != nil {
@@ -225,8 +225,9 @@ func (h *Host) registerApplications(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("POST /api/run-all", func(rw http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Action string   `json:"action"`
-			IDs    []string `json:"ids"`
+			Action    string   `json:"action"`
+			IDs       []string `json:"ids"`
+			RequestID int      `json:"requestId"`
 		}
 		if err := decodeBody(r, &body); err != nil {
 			writeError(rw, err)
@@ -261,7 +262,11 @@ func (h *Host) registerApplications(mux *http.ServeMux) {
 			writeError(rw, err)
 			return
 		}
-		result := h.apps.Run(body.Action, h.store.Prefs(), ids, nil)
+		var report func(BatchProgress)
+		if !h.isWeb && body.RequestID > 0 {
+			report = func(progress BatchProgress) { h.window.NotifyBatch(body.RequestID, progress) }
+		}
+		result := h.apps.Run(body.Action, h.store.Prefs(), ids, report)
 		h.endOperation()
 		writeJSON(rw, http.StatusOK, result)
 	})

@@ -7,8 +7,10 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"path"
 	"runtime"
 	"strconv"
+	"sync"
 
 	"deck/internal/settings"
 )
@@ -79,7 +81,24 @@ func decodeBody(r *http.Request, target any) error {
 // Handler 同时提供内嵌资源与 JSON API。
 func (h *Host) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/", http.FileServer(http.FS(staticFS())))
+	// Windows 首次调用 mime.TypeByExtension 会遍历注册表。内嵌资源类型已知，
+	// 直接指定响应头，仍由标准文件服务处理路径、Range 和错误响应。
+	files := http.FileServerFS(staticFS())
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		switch path.Ext(r.URL.Path) {
+		case ".js":
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		case ".css":
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		case ".png":
+			w.Header().Set("Content-Type", "image/png")
+		case ".svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+		case ".html", "":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		}
+		files.ServeHTTP(w, r)
+	})
 
 	h.registerWindow(mux)
 	h.registerSettings(mux)
@@ -138,17 +157,47 @@ func (h *Host) registerWindow(mux *http.ServeMux) {
 	})
 }
 
+// 同一时间窗口内，多个页面和注入守护可共用正在执行的查询。
+// 查询结束立即释放结果，手动刷新仍会读到新的登录信息和用量。
+func sharedUsage[T any](load func() T) func() T {
+	var mu sync.Mutex
+	var current func() T
+	return func() T {
+		mu.Lock()
+		if current == nil {
+			current = sync.OnceValue(func() T {
+				defer func() {
+					mu.Lock()
+					current = nil
+					mu.Unlock()
+				}()
+				return load()
+			})
+		}
+		read := current
+		mu.Unlock()
+		return read()
+	}
+}
+
+var (
+	codexUsage       = sharedUsage(loadCodexUsage)
+	workbuddyUsage   = sharedUsage(loadWorkbuddyCredits)
+	droidLimits      = sharedUsage(loadDroidUsage)
+	antigravityUsage = sharedUsage(loadAntigravityUsage)
+)
+
 func (h *Host) registerUsage(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/usage/codex", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, http.StatusOK, loadCodexUsage())
+		writeJSON(rw, http.StatusOK, codexUsage())
 	})
 	mux.HandleFunc("GET /api/usage/workbuddy", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, http.StatusOK, loadWorkbuddyCredits())
+		writeJSON(rw, http.StatusOK, workbuddyUsage())
 	})
 	mux.HandleFunc("GET /api/usage/droid", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, http.StatusOK, loadDroidUsage())
+		writeJSON(rw, http.StatusOK, droidLimits())
 	})
 	mux.HandleFunc("GET /api/usage/antigravity", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, http.StatusOK, loadAntigravityUsage())
+		writeJSON(rw, http.StatusOK, antigravityUsage())
 	})
 }

@@ -8,6 +8,9 @@ import (
 	"deck/internal/settings"
 )
 
+//go:embed scripts/droid-wide/content-width.js
+var droidContentWidthSource string
+
 //go:embed scripts/droid-wide/composer.js
 var droidComposerSource string
 
@@ -61,13 +64,9 @@ func droidInjectionSource(s settings.DroidSettings) string {
 	patterns, _ := json.Marshal(s.HiddenModelPatterns)
 	sb.WriteString(strings.ReplaceAll(droidModelFilterSource, "__DECK_HIDDEN_MODEL_PATTERNS__", string(patterns)))
 	sb.WriteString(`;
-      if (window.__droidWideContentGuard) { window.__droidWideContentGuard.scan(); return true; }
-      const roots = new Set(); let scheduled = false;
-      const mark = root => { if (!(root instanceof Element)) return; [root, ...root.querySelectorAll('*')].forEach(el => { if (!el.hasAttribute('data-droid-wide-content') && getComputedStyle(el).maxWidth === '768px') el.setAttribute('data-droid-wide-content', ''); }); };
-      const scan = (root = document.documentElement) => { if (!(root instanceof Element)) return; roots.add(root); if (scheduled) return; scheduled = true; requestAnimationFrame(() => { scheduled = false; const batch = [...roots]; roots.clear(); batch.forEach(root => { if (root.isConnected) mark(root); }); }); };
-      const observer = new MutationObserver(records => records.forEach(record => { if (record.type === 'attributes') scan(record.target); record.addedNodes.forEach(scan); }));
-      observer.observe(document.documentElement, {attributes:true, attributeFilter:['class','style'], childList:true, subtree:true});
-      window.__droidWideContentGuard = {observer, scan}; scan(); [250,1000,3000].forEach(delay => setTimeout(() => scan(), delay)); return true;
+      return `)
+	sb.WriteString(strings.TrimSpace(droidContentWidthSource))
+	sb.WriteString(`;
     };
     if (document.documentElement) return apply();
     document.addEventListener('DOMContentLoaded', apply, {once:true}); return true;

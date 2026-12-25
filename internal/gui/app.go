@@ -22,6 +22,7 @@ type Window interface {
 	ChooseExecutable(title string) (string, error)
 	ApplyTheme(theme string)
 	Notify()
+	NotifyBatch(requestID int, progress BatchProgress)
 }
 
 // Host 为桌面窗口和浏览器预览提供同一套应用服务。
@@ -79,9 +80,6 @@ func NewHost(version string, window Window) (*Host, error) {
 		return nil, err
 	}
 	scripts := appdir.ScriptsDir()
-	if err := ExtractScripts(scripts); err != nil {
-		log.Printf("%s: %+v", appdir.Name, err)
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		home = "."
@@ -155,5 +153,6 @@ func (browserWindow) IsMaximized() bool { return false }
 func (browserWindow) ChooseExecutable(string) (string, error) {
 	return "", fmt.Errorf("桌面连接未启用")
 }
-func (browserWindow) ApplyTheme(string) {}
-func (browserWindow) Notify()           {}
+func (browserWindow) ApplyTheme(string)              {}
+func (browserWindow) Notify()                        {}
+func (browserWindow) NotifyBatch(int, BatchProgress) {}

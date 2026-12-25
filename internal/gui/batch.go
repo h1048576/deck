@@ -60,6 +60,7 @@ func (b *BatchRunner) Progress() (BatchProgress, bool) {
 func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgress func(BatchProgress), ids []string) BatchResult {
 	b.mu.Lock()
 	b.revision++
+	b.hasActive = true
 	revision := b.revision
 	b.mu.Unlock()
 	order := settings.NormalizeMenuOrder(prefs.MenuOrder)
@@ -81,12 +82,12 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 	}
 	var (
 		stateMu     sync.Mutex
+		publishMu   sync.Mutex
 		resultsByID = map[string]BatchApplicationResult{}
 		activeIDs   = map[string]bool{}
 	)
+	// 调用方持有 stateMu，使完成数、阶段和结果来自同一次快照。
 	orderedResults := func() []BatchApplicationResult {
-		stateMu.Lock()
-		defer stateMu.Unlock()
 		out := make([]BatchApplicationResult, 0, len(order))
 		for _, id := range order {
 			if result, ok := resultsByID[id]; ok {
@@ -96,6 +97,8 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 		return out
 	}
 	publish := func() {
+		publishMu.Lock()
+		defer publishMu.Unlock()
 		stateMu.Lock()
 		current := make([]string, 0, len(activeIDs))
 		for _, id := range order {
@@ -107,20 +110,23 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 		for key, value := range stages {
 			stagesCopy[key] = value
 		}
-		completed := len(resultsByID)
+		results := orderedResults()
 		stateMu.Unlock()
 		progress := BatchProgress{
 			Action:         action,
 			ApplicationIDs: append([]string(nil), order...),
 			Stages:         stagesCopy,
 			CurrentIDs:     current,
-			Completed:      completed,
+			Completed:      len(results),
 			Total:          len(order),
-			Results:        orderedResults(),
+			Results:        results,
 		}
 		b.mu.Lock()
+		if b.revision != revision || !b.hasActive {
+			b.mu.Unlock()
+			return
+		}
 		b.progress = progress
-		b.hasActive = true
 		b.mu.Unlock()
 		if onProgress != nil {
 			onProgress(progress)
@@ -130,6 +136,7 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 	completedText := map[string]string{"start": "已启动", "restart": "已重启", "exit": "已退出"}[action]
 
 	// 按菜单顺序分配任务；不同应用并发，同一应用的退出、启动仍顺序执行。
+	scan := newInstallationScan()
 	var processApplication = func(id string) {
 		stateMu.Lock()
 		activeIDs[id] = true
@@ -177,14 +184,13 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 				operationRunning = false
 				reportMu.Unlock()
 				stateMu.Lock()
-				activeIDs[id] = false
 				delete(activeIDs, id)
 				delete(stages, id)
 				stateMu.Unlock()
 				publish()
 			}()
 			// 启动复用短期安装缓存；运行状态仍实时查询，重启和退出仍重新识别安装。
-			app, err := b.rt.DetectApplication(id, appSettings.ExecutablePath, action != "start")
+			app, err := b.rt.detectApplication(id, appSettings.ExecutablePath, action != "start", scan)
 			if err != nil {
 				stateMu.Lock()
 				resultsByID[id] = BatchApplicationResult{ID: id, Status: "error", Message: err.Error()}
@@ -262,12 +268,17 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 		}()
 	}
 	workerWG.Wait()
-	publish()
+	publishMu.Lock()
 	b.mu.Lock()
-	b.hasActive = false
+	if b.revision == revision {
+		b.hasActive = false
+	}
 	b.mu.Unlock()
+	publishMu.Unlock()
 
+	stateMu.Lock()
 	results := orderedResults()
+	stateMu.Unlock()
 	succeeded, alreadyRunning, notInstalled, failed := 0, 0, 0, 0
 	for _, result := range results {
 		switch {

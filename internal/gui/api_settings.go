@@ -164,7 +164,7 @@ func (h *Host) registerSettings(mux *http.ServeMux) {
 		}
 		h.terminalMu.Lock()
 		defer h.terminalMu.Unlock()
-		if err := <-h.store.Update(func(current settings.Preferences) settings.Preferences {
+		if err := h.store.UpdateNow(func(current settings.Preferences) settings.Preferences {
 			current.Terminal.FontFamily = fontFamily
 			return current
 		}); err != nil {
@@ -188,7 +188,7 @@ func (h *Host) registerSettings(mux *http.ServeMux) {
 		}
 		h.terminalMu.Lock()
 		defer h.terminalMu.Unlock()
-		if err := <-h.store.Update(func(current settings.Preferences) settings.Preferences {
+		if err := h.store.UpdateNow(func(current settings.Preferences) settings.Preferences {
 			current.Terminal.FontSize = fontSize
 			return current
 		}); err != nil {
@@ -212,7 +212,7 @@ func (h *Host) registerSettings(mux *http.ServeMux) {
 		}
 		h.terminalMu.Lock()
 		defer h.terminalMu.Unlock()
-		if err := <-h.store.Update(func(current settings.Preferences) settings.Preferences {
+		if err := h.store.UpdateNow(func(current settings.Preferences) settings.Preferences {
 			current.Terminal.FontWeight = fontWeight
 			return current
 		}); err != nil {
@@ -236,7 +236,7 @@ func (h *Host) registerSettings(mux *http.ServeMux) {
 		}
 		h.terminalMu.Lock()
 		defer h.terminalMu.Unlock()
-		if err := <-h.store.Update(func(current settings.Preferences) settings.Preferences {
+		if err := h.store.UpdateNow(func(current settings.Preferences) settings.Preferences {
 			current.Terminal.WindowSize = windowSize
 			return current
 		}); err != nil {

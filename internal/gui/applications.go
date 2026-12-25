@@ -43,10 +43,12 @@ type detectCacheEntry struct {
 }
 
 type applicationRuntime struct {
-	scriptsDir string
-	home       string
-	droid      *droidRuntime
-	installs   *installationStore
+	scriptsDir   string
+	scriptsMu    sync.Mutex
+	scriptsReady bool
+	home         string
+	droid        *droidRuntime
+	installs     *installationStore
 
 	mu            sync.Mutex
 	connections   map[string]*pageConnection
@@ -65,6 +67,20 @@ func newApplicationRuntime(scriptsDir string) *applicationRuntime {
 	}
 	rt.droid = newDroidRuntime(rt)
 	return rt
+}
+
+// 只在确实需要 PowerShell 时校验脚本。失败不标记就绪，允许修复后重试。
+func (rt *applicationRuntime) prepareScripts() error {
+	rt.scriptsMu.Lock()
+	defer rt.scriptsMu.Unlock()
+	if rt.scriptsReady {
+		return nil
+	}
+	if err := ExtractScripts(rt.scriptsDir); err != nil {
+		return err
+	}
+	rt.scriptsReady = true
+	return nil
 }
 
 // connection lazily creates the persistent page connection for an app.
@@ -109,6 +125,10 @@ func (rt *applicationRuntime) disposeConnection(id string) {
 
 // DetectApplication resolves an installation with a short cache.
 func (rt *applicationRuntime) DetectApplication(id string, path string, force bool) (*installation, error) {
+	return rt.detectApplication(id, path, force, newInstallationScan())
+}
+
+func (rt *applicationRuntime) detectApplication(id, path string, force bool, scan *installationScan) (*installation, error) {
 	key := id + "\x00" + path
 	rt.detectMutex.Lock()
 	if waiter, ok := rt.pendingDetect[key]; ok {
@@ -141,9 +161,13 @@ func (rt *applicationRuntime) DetectApplication(id string, path string, force bo
 	if persisted != nil {
 		value = persisted
 	} else {
-		detectSlots <- struct{}{}
-		value, err = rt.resolveApplication(id, path)
-		<-detectSlots
+		if data, ok := scan.detect(id, path); ok {
+			value, err = data.installation(id, path)
+		} else {
+			detectSlots <- struct{}{}
+			value, err = rt.resolveApplication(id, path)
+			<-detectSlots
+		}
 		if err == nil {
 			rt.installs.save(key, value)
 		}
@@ -204,6 +228,9 @@ func (data detectedApplication) installation(id, path string) (*installation, er
 func (rt *applicationRuntime) resolveApplication(id string, path string) (*installation, error) {
 	if !isWindowsRuntime() {
 		return nil, fmt.Errorf("当前操作系统暂不支持检测应用。")
+	}
+	if err := rt.prepareScripts(); err != nil {
+		return nil, err
 	}
 	command := "& " + psQuote(rt.scriptFile(id)) + " -DetectOnly"
 	if path != "" {
@@ -339,24 +366,14 @@ func (rt *applicationRuntime) connectPages(id string, port int, s settings.Droid
 	} else {
 		source = applicationInjection(id, s)
 	}
-	deadline := time.Now().Add(60 * time.Second)
-	var lastErr error = fmt.Errorf("应用没有提供可用的调试页面。")
-	for {
-		connection := rt.connection(id)
-		err := connection.connect(port, source, LogFunc(report))
-		if err == nil {
-			if settings.Applications[id].Credits && s.ShowWorkbuddyCredits {
-				watchWorkbuddyCredits(connection)
-			}
-			return nil
-		}
-		lastErr = err
-		if time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
+	connection := rt.connection(id)
+	if err := connection.connect(port, source, LogFunc(report)); err != nil {
+		return err
 	}
-	return lastErr
+	if settings.Applications[id].Credits && s.ShowWorkbuddyCredits {
+		watchWorkbuddyCredits(connection)
+	}
+	return nil
 }
 
 func (rt *applicationRuntime) runWindows(id string, action string, s settings.DroidSettings, report Report, onStage func(string)) error {
@@ -444,6 +461,9 @@ func selectPort(preferred int, message string) (int, error) {
 
 // RunApplication launches an app with UI injection applied.
 func (rt *applicationRuntime) RunApplication(id string, action string, s settings.DroidSettings, report Report, startupMode string, onStage func(string)) error {
+	if err := rt.prepareScripts(); err != nil {
+		return err
+	}
 	// 所有注入和启动脚本都从这里取得设置，default 在此统一换成实际字体。
 	s.FontFamily = settings.ResolveFontFamily(s.FontFamily)
 	if id == settings.Droid && startupMode == "default" {
@@ -485,6 +505,9 @@ func (rt *applicationRuntime) RunApplication(id string, action string, s setting
 
 // QuitApplication fully exits an app, protecting this process's tree.
 func (rt *applicationRuntime) QuitApplication(id string, path string, detected *installation) error {
+	if err := rt.prepareScripts(); err != nil {
+		return err
+	}
 	app := detected
 	var err error
 	if app == nil {

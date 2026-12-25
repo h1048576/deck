@@ -1,7 +1,7 @@
 (() => {
   if (window.frameElement?.id === 'deck-native-style-sampler') return;
   const key = '__deckNativeStyles';
-  if (window[key]?.version === 4) return;
+  if (window[key]?.version === 5) return;
   window.__deckFontWeights?.dispose();
   window.__deckFontWeights = null;
   window.__deckApplicationColors?.dispose();
@@ -12,6 +12,8 @@
   let nativeDocument = null;
   let copies = new WeakMap();
   let cssDirty = true;
+  // 字重、颜色和侧栏的刷新时机不同，同一批变化只需同步一次镜像。
+  let prepared = null;
   let clients = 0;
   const ownNode = node => node instanceof Element &&
     (node.id.startsWith('deck-') || node.hasAttribute('data-deck-probe'));
@@ -69,6 +71,8 @@
     return copy;
   };
   const prepare = (scopes, full) => {
+    if (prepared && !cssDirty && frame?.isConnected && scopes.every(scope => prepared.has(scope))) return;
+    prepared = null;
     if (!frame?.isConnected) {
       frame = document.createElement('iframe');
       frame.id = 'deck-native-style-sampler';
@@ -103,6 +107,7 @@
     if (full || !copies.has(document.body)) {
       const body = clone(document.body);
       nativeDocument.body.replaceWith(body);
+      prepared = new WeakSet(scopes);
       return;
     }
     const synced = new Set([document.documentElement]);
@@ -128,6 +133,7 @@
         parent.insertBefore(next, sibling ? copies.get(sibling) : null);
       }
     }
+    prepared = new WeakSet(scopes);
   };
   const editing = () => {
     let element = document.activeElement;
@@ -170,6 +176,7 @@
       timer = setTimeout(refresh, Math.min(delay, Math.max(0, 1500 - (performance.now() - firstQueued))));
     };
     const observer = new MutationObserver(records => {
+      prepared = null;
       const removed = [];
       let changed = false;
       const queue = (scope, invalidate = false) => {
@@ -260,7 +267,7 @@
       }
     }
     const onFocusOut = () => { if (full || dirty.size) { clearTimeout(timer); timer = setTimeout(refresh, 0); } };
-    const invalidate = () => { full = cssDirty = true; schedule(); };
+    const invalidate = () => { prepared = null; full = cssDirty = true; schedule(); };
     let viewport = `${window.innerWidth}:${window.innerHeight}:${window.devicePixelRatio}`;
     const onResize = () => {
       const current = `${window.innerWidth}:${window.innerHeight}:${window.devicePixelRatio}`;
@@ -292,8 +299,8 @@
       document.removeEventListener('load', onLoad, true);
       document.removeEventListener('focusout', onFocusOut, true);
       document.removeEventListener('DOMContentLoaded', invalidate);
-      if (--clients === 0) { frame?.remove(); frame = null; nativeDocument = null; copies = new WeakMap(); }
+      if (--clients === 0) { prepared = null; frame?.remove(); frame = null; nativeDocument = null; copies = new WeakMap(); }
     } };
   };
-  window[key] = { version: 4, install, watch, dispose() { frame?.remove(); } };
+  window[key] = { version: 5, install, watch, dispose() { frame?.remove(); } };
 })();

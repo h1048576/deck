@@ -139,22 +139,11 @@ func exitCodeText(code int) string {
 }
 
 func (d *droidRuntime) waitForPages(port int, s settings.DroidSettings, log LogFunc) error {
-	source := droidInjectionSource(s)
-	deadline := time.Now().Add(60 * time.Second)
-	var failure error = &psError{message: "Droid 未提供可用的调试页面。"}
-	for {
-		err := d.connection.connect(port, source, log)
-		if err == nil {
-			watchDroidUsage(d.connection)
-			return nil
-		}
-		failure = err
-		if time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
+	if err := d.connection.connect(port, droidInjectionSource(s), log); err != nil {
+		return err
 	}
-	return failure
+	watchDroidUsage(d.connection)
+	return nil
 }
 
 // RunDroid launches or applies the Droid desktop app.

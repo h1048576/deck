@@ -25,11 +25,9 @@ type queuedChange struct {
 // Store persists preferences to setting.json with debounced atomic writes.
 type Store struct {
 	mu       sync.Mutex
-	cond     *sync.Cond
 	root     string
 	prefs    Preferences
 	warning  string
-	pending  int
 	changes  []queuedChange
 	timer    *time.Timer
 	queuedAt time.Time
@@ -38,9 +36,7 @@ type Store struct {
 
 // NewStore creates a store rooted at the given directory.
 func NewStore(root string) *Store {
-	s := &Store{root: root}
-	s.cond = sync.NewCond(&s.mu)
-	return s
+	return &Store{root: root}
 }
 
 // Prefs returns the current in-memory preferences.
@@ -84,7 +80,7 @@ func (s *Store) Warning() string {
 func (s *Store) IsSaving() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.pending > 0
+	return len(s.changes) > 0
 }
 
 // Load reads setting.json, falling back to defaults on any error and
@@ -353,7 +349,6 @@ func restoreModelSelectorOrder(prefs *Preferences, source []byte) {
 func (s *Store) Update(fn Change) <-chan error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pending++
 	entry := queuedChange{fn: fn, done: make(chan error, 1)}
 	s.changes = append(s.changes, entry)
 	now := time.Now()
@@ -370,14 +365,32 @@ func (s *Store) Update(fn Change) <-chan error {
 	if s.timer != nil {
 		s.timer.Stop()
 	}
-	// 连续输入合并保存，持续输入时最多等待 600 毫秒；执行操作和关闭时立即刷盘。
-	s.timer = time.AfterFunc(delay, s.flushBatch)
+	// Stop 可能与已启动的回调竞争，过期回调不能提前提交下一批输入。
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.timer == timer {
+			s.flushLocked()
+		}
+	})
+	s.timer = timer
 	return entry.done
 }
 
-func (s *Store) flushBatch() {
+// UpdateNow 用于启动应用和已在前端合并过的终端设置，按顺序一并提交待保存的输入。
+func (s *Store) UpdateNow(fn Change) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.changes = append(s.changes, queuedChange{fn: fn})
+	s.flushLocked()
+	return s.saveErr
+}
+
+func (s *Store) flushLocked() {
+	if s.timer != nil {
+		s.timer.Stop()
+	}
 	s.timer = nil
 	s.queuedAt = time.Time{}
 	if len(s.changes) == 0 {
@@ -434,11 +447,11 @@ func (s *Store) flushBatch() {
 		s.saveErr = err
 	}
 	for _, entry := range changes {
-		entry.done <- err
-		close(entry.done)
+		if entry.done != nil {
+			entry.done <- err
+			close(entry.done)
+		}
 	}
-	s.pending -= len(changes)
-	s.cond.Broadcast()
 }
 
 // marshalPreferencesWithSource 保留文件中当前版本不认识的字段。
@@ -517,8 +530,9 @@ func mergeSettingsObjects(current, source json.RawMessage, path []string) (json.
 func (s *Store) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for s.pending > 0 {
-		s.cond.Wait()
+	if len(s.changes) > 0 {
+		s.flushLocked()
+		return s.saveErr
 	}
 	if s.saveErr == nil {
 		_, err := s.mergeFileOnlySettings(&s.prefs)

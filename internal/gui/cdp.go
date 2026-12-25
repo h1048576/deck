@@ -335,6 +335,11 @@ func (p *pageConnection) attachTarget(target cdpTarget, source string, log LogFu
 			return
 		}
 		go func() {
+			// 新文档脚本通常已完成安装，只有未装好时才重发整段布局和样式。
+			ready, _, err := session.evaluate(fmt.Sprintf("!!(document.getElementById(%q) && window.__deckFontWeights && window.__deckApplicationColors)", p.styleID))
+			if err != nil || rawIsTrue(ready) || generation != p.currentGeneration() {
+				return
+			}
 			_, exceptions, err := session.evaluate(source)
 			if err == nil && exceptions != nil {
 				log("应用页面刷新后应用设置失败，请再次应用。", "error")
@@ -447,6 +452,21 @@ func rawExceptionDetail(raw json.RawMessage) string {
 // connect attaches to every debug page and keeps the injection alive.
 func (p *pageConnection) connect(port int, source string, log LogFunc) error {
 	generation, _ := p.reset(nil)
+	deadline := time.Now().Add(time.Minute)
+	// 端口刚可用时优先捕获首屏。长时间未就绪仍按原间隔重试。
+	for delay := 125 * time.Millisecond; ; delay = min(delay*2, 500*time.Millisecond) {
+		err := p.connectTargets(port, source, log, generation)
+		if err == nil || time.Now().After(deadline) || generation != p.currentGeneration() {
+			return err
+		}
+		time.Sleep(delay)
+		if generation != p.currentGeneration() {
+			return err
+		}
+	}
+}
+
+func (p *pageConnection) connectTargets(port int, source string, log LogFunc, generation int) error {
 	targets, err := readTargets(port, p.acceptsPage)
 	if err != nil {
 		return err
@@ -454,23 +474,31 @@ func (p *pageConnection) connect(port int, source string, log LogFunc) error {
 	if len(targets) == 0 {
 		return fmt.Errorf("应用没有可用的调试页面")
 	}
-	var firstError error
-	attached := 0
-	for _, target := range targets {
-		if attachErr := p.attachTarget(target, source, log, generation); attachErr != nil {
-			if firstError == nil {
-				firstError = attachErr
-			}
-			continue
+	// 每个页面有独立的连接。限制并发数，避免慢页面逐个拖延其他窗口。
+	failures := make([]error, len(targets))
+	if len(targets) == 1 {
+		failures[0] = p.attachTarget(targets[0], source, log, generation)
+	} else {
+		var workers sync.WaitGroup
+		limit := make(chan struct{}, 3)
+		for i, target := range targets {
+			limit <- struct{}{}
+			workers.Go(func() {
+				defer func() { <-limit }()
+				failures[i] = p.attachTarget(target, source, log, generation)
+			})
 		}
-		attached++
+		workers.Wait()
 	}
-	if attached == 0 {
-		detail := "主页面尚未就绪"
-		if firstError != nil {
-			detail = firstError.Error()
+	attached := false
+	for _, err := range failures {
+		if err == nil {
+			attached = true
+			break
 		}
-		return fmt.Errorf("%s 应用设置失败：%s", p.name, detail)
+	}
+	if !attached {
+		return fmt.Errorf("%s 应用设置失败：%s", p.name, failures[0].Error())
 	}
 	stop := make(chan struct{})
 	p.mu.Lock()

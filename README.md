@@ -140,7 +140,7 @@ make release-windows VERSION=0.0.1
 | Windows Terminal 配置备份 | `%LOCALAPPDATA%\deck\terminal-backups\` |
 | 无法读取的设置恢复副本 | `%LOCALAPPDATA%\deck\setting-backups\` |
 
-辅助脚本和 WebView2 数据在启动时自动生成；模型、MCP 和 Windows Terminal 备份仅在修改相应配置时生成。退出 deck 后，可以删除这些运行数据，下一次启动会重新生成必要文件，`setting.json` 中的设置会保留。
+桌面启动时生成 WebView2 数据，首次需要执行 PowerShell 时再释放辅助脚本。模型、MCP 和 Windows Terminal 备份仅在修改相应配置时生成。退出 deck 后，可以删除这些运行数据，后续使用时会按需重新生成必要文件，`setting.json` 中的设置会保留。
 
 升级后也可以删除旧版本在 `.deck` 下生成的 `scripts`、`webview2`、`model-backups` 和 `mcp-backups` 目录；新版不会再使用或重新创建这些目录。
 

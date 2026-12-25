@@ -1,6 +1,6 @@
 (() => {
   const key = '__deckContextMeter';
-  if (window[key]?.version === 1) {
+  if (window[key]?.version === 2) {
     window[key].scan();
     return true;
   }
@@ -48,12 +48,12 @@
   const currentFibers = element => {
     const start = element[Object.keys(element).find(name => name.startsWith('__reactFiber'))];
     const path = [];
-    for (let fiber = start; fiber; fiber = fiber.return) path.unshift(fiber);
-    const root = path[0];
+    for (let fiber = start; fiber; fiber = fiber.return) path.push(fiber);
+    const root = path.at(-1);
     let current = root?.stateNode?.current;
-    if (!current || (current !== root && current !== root.alternate)) return path.reverse();
+    if (!current || (current !== root && current !== root.alternate)) return path;
     const chain = [current];
-    for (let depth = 1; depth < path.length; depth++) {
+    for (let depth = path.length - 2; depth >= 0; depth--) {
       let next = current.child;
       while (next && next !== path[depth] && next !== path[depth].alternate) next = next.sibling;
       if (!next) break;
@@ -96,8 +96,7 @@
     const time = usage.updatedAt ? new Date(usage.updatedAt) : null;
     if (time && !Number.isNaN(time.getTime())) rows.push(['更新于', time.toLocaleTimeString('zh-CN', { hour12: false })]);
     const summary = max ? `已用 ${percent(ratio)}（${compact(used)} / ${compact(max)} tokens）` : `已用 ${compact(used)} tokens`;
-    return { ratio, summary, rows, level: ratio >= 0.95 ? 'danger' : ratio >= 0.8 ? 'warn' : 'normal',
-      signature: JSON.stringify([used, max, rows]) };
+    return { ratio, summary, rows, level: ratio >= 0.95 ? 'danger' : ratio >= 0.8 ? 'warn' : 'normal' };
   };
 
   const fillTip = info => {
@@ -141,7 +140,13 @@
   };
 
   const refresh = control => {
-    const info = describe(usageOf(control.native));
+    const usage = usageOf(control.native);
+    // React 的用量对象可能原地更新，比较原始值后再做数字和日期格式化。
+    const fields = usage && [usage.usedTokens, usage.maxTokens, usage.inputTokens, usage.cachedInputTokens,
+      usage.outputTokens, usage.reasoningOutputTokens, usage.updatedAt];
+    if (fields && control.fields && fields.every((value, i) => value === control.fields[i])) return;
+    control.fields = fields;
+    const info = describe(usage);
     if (!info) {
       control.info = null;
       control.button.hidden = true;
@@ -149,7 +154,6 @@
       return;
     }
     control.button.hidden = false;
-    if (control.info?.signature === info.signature) return;
     control.info = info;
     control.value.setAttribute('stroke-dashoffset', String(circumference * (1 - info.ratio)));
     control.button.dataset.level = info.level;
@@ -194,12 +198,15 @@
     requestAnimationFrame(scan);
   };
 
+  const picker = '[data-chat-provider-model-picker]';
+  const touchesPicker = node => node.nodeType === 1 && (node.matches(picker) || node.querySelector(picker));
   const observer = new MutationObserver(records => {
+    if (scheduled) return;
     const relevant = records.some(record => {
       const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
       if (target?.closest('.deck-context-meter,.deck-context-tip')) return false;
-      return [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === 1 &&
-        (node.matches('[data-chat-provider-model-picker]') || node.querySelector('[data-chat-provider-model-picker]')));
+      return Array.prototype.some.call(record.addedNodes, touchesPicker) ||
+        Array.prototype.some.call(record.removedNodes, touchesPicker);
     });
     if (relevant) schedule();
   });
@@ -210,7 +217,7 @@
   }, 1000);
   window.addEventListener('resize', placeTip, { passive: true });
 
-  window[key] = { version: 1, scan: schedule, dispose() {
+  window[key] = { version: 2, scan: schedule, dispose() {
     disposed = true;
     observer.disconnect();
     clearInterval(timer);

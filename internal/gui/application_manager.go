@@ -2,6 +2,7 @@ package gui
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"time"
@@ -26,7 +27,7 @@ type ApplicationStatus struct {
 	Error     string `json:"error,omitempty"`
 }
 
-// NewApplicationManager 使用已经释放到磁盘的辅助脚本。
+// NewApplicationManager 在需要执行 PowerShell 时准备辅助脚本。
 func NewApplicationManager(scriptsDir string) *ApplicationManager {
 	rt := newApplicationRuntime(scriptsDir)
 	return &ApplicationManager{rt: rt, batch: newBatchRunner(rt, rt.droid)}
@@ -53,28 +54,42 @@ func (m *ApplicationManager) Run(action string, prefs settings.Preferences, ids 
 	return m.batch.RunAll(action, prefs, progress, ids)
 }
 
-// Statuses 共用一次检测进程，仍按请求顺序返回结果。批量脚本异常时保留逐项检测兜底。
+func (m *ApplicationManager) PrepareScripts() error { return m.rt.prepareScripts() }
+
+// Statuses 共享本次快照，仅将无法确认的应用交给批量脚本，失败后逐项兜底。
 func (m *ApplicationManager) Statuses(ids []string, prefs settings.Preferences) []ApplicationStatus {
 	type request struct {
 		ID   string `json:"id"`
 		Path string `json:"path"`
 	}
+	scan := newInstallationScan()
+	detected := make(map[string]detectedApplication, len(ids))
 	requests := make([]request, 0, len(ids))
 	for _, id := range ids {
 		if _, ok := settings.Applications[id]; ok {
-			requests = append(requests, request{id, prefs.Applications[id].ExecutablePath})
+			path := prefs.Applications[id].ExecutablePath
+			if app, ok := scan.detect(id, path); ok {
+				detected[id] = app
+			} else {
+				requests = append(requests, request{id, path})
+			}
 		}
 	}
-	var detected map[string]detectedApplication
-	if len(requests) > 1 && isWindowsRuntime() {
+	if len(requests) > 1 && isWindowsRuntime() && m.rt.prepareScripts() == nil {
 		input, _ := json.Marshal(requests)
 		command := "& " + psQuote(filepath.Join(m.rt.scriptsDir, "detect-applications.ps1"))
 		detectSlots <- struct{}{}
 		output, _, failure := psExecInput(command, 20*time.Second, input)
 		<-detectSlots
-		if failure != nil || json.Unmarshal([]byte(output), &detected) != nil {
-			detected = nil
+		var fallback map[string]detectedApplication
+		if failure == nil && json.Unmarshal([]byte(output), &fallback) == nil {
+			for _, r := range requests {
+				if data, ok := fallback[r.ID]; ok {
+					detected[r.ID] = data
+				}
+			}
 		}
+		scan = newInstallationScan()
 	}
 	results := make([]ApplicationStatus, len(ids))
 	updates := make(map[string]*installation, len(detected))
@@ -86,7 +101,7 @@ func (m *ApplicationManager) Statuses(ids []string, prefs settings.Preferences) 
 			if err == nil {
 				updates[id+"\x00"+path] = app
 			}
-			results[i] = m.status(id, app, err)
+			results[i] = scan.status(id, app, err)
 			continue
 		}
 		wg.Go(func() { results[i] = m.Status(id, prefs.Applications[id]) })
@@ -104,10 +119,10 @@ func (m *ApplicationManager) Status(id string, appSettings settings.DroidSetting
 		return result
 	}
 	app, err := m.rt.DetectApplication(id, appSettings.ExecutablePath, true)
-	return m.status(id, app, err)
+	return newInstallationScan().status(id, app, err)
 }
 
-func (m *ApplicationManager) status(id string, app *installation, err error) ApplicationStatus {
+func (scan *installationScan) status(id string, app *installation, err error) ApplicationStatus {
 	result := ApplicationStatus{ID: id, Name: settings.Applications[id].Name}
 	if err != nil {
 		result.Error = err.Error()
@@ -119,9 +134,9 @@ func (m *ApplicationManager) status(id string, app *installation, err error) App
 	result.Installed = true
 	result.Path = app.Path
 	result.Version = app.Version
-	result.Running, err = m.rt.IsApplicationRunning(id, app)
+	result.Running, err = scan.running(app.Path, id)
 	if err != nil {
-		result.Error = err.Error()
+		result.Error = fmt.Sprintf("无法确认 %s 的运行状态。", settings.Applications[id].Name)
 	}
 	return result
 }

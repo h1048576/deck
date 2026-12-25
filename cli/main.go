@@ -147,14 +147,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if opts.command == "list" {
 		return listApplications(prefs, opts.json, stdout, stderr)
 	}
-	if err := gui.ExtractScripts(appdir.ScriptsDir()); err != nil {
-		fmt.Fprintf(stderr, "准备辅助脚本失败：%+v\n", err)
-		return 1
-	}
 	manager := gui.NewApplicationManager(appdir.ScriptsDir())
 	defer manager.Close()
 	if opts.command == "status" {
 		return showStatus(manager, prefs, opts, stdout, stderr)
+	}
+	if err := manager.PrepareScripts(); err != nil {
+		fmt.Fprintf(stderr, "准备辅助脚本失败：%+v\n", err)
+		return 1
 	}
 	var interrupted chan os.Signal
 	if opts.watch {
