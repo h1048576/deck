@@ -89,7 +89,7 @@ deck 不包含受管应用，请先安装需要使用的 AI 编程工具。发�
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build\build-windows.ps1 -Version 0.0.1
 ```
 
-构建脚本自动生成 Windows 图标、版本资源与 DPI 清单，再构建无控制台窗口的桌面程序。首次构建需要下载 Go 依赖和资源生成工具。
+构建脚本自动生成 Windows 图标、版本资源与 DPI 清单，再构建无控制台窗口的桌面程序。`run_mygo.sh` 和 PowerShell 发布脚本通过 `build/tools.mod` 固定资源生成工具版本。首次构建会下载依赖，缓存齐全后支持离线构建。
 
 产物位于 `dist/`：
 

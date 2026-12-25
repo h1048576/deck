@@ -117,7 +117,7 @@ run_deck() {
 
 # 在子进程内构建，避免将 GOROOT、临时 GOPATH 和编译目标传给桌面程序。
 build_windows() (
-    local winres="$1" resource="rsrc_deck_$$_$RANDOM"
+    local resource="rsrc_deck_$$_$RANDOM"
     cd "$ROOT_DIR"
     mkdir -p "$ROOT_DIR/dist" "$(dirname -- "$CLI_PATH")"
     trap 'rm -f "${resource}_windows_amd64.syso"' EXIT
@@ -125,7 +125,7 @@ build_windows() (
     echo "==> $(go version)"
     echo "==> 生成 Windows 资源（版本 $VERSION）"
     unset GOOS GOARCH
-    go run "$winres" make --in build/windows/winres.json --arch amd64 \
+    go "$@" make --in build/windows/winres.json --arch amd64 \
         --out "$resource" --file-version "$VERSION" --product-version "$VERSION" \
         || fail "生成 Windows 图标和版本资源失败"
 

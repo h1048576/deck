@@ -8,6 +8,6 @@ source "$ROOT_DIR/build/run-windows.sh"
 parse_options "$ROOT_DIR/dist" "$@"
 (
     source "$ROOT_DIR/build/go.sh"
-    build_windows github.com/tc-hib/go-winres@v0.3.3
+    build_windows tool -modfile=build/tools.mod go-winres
 )
 finish_build

@@ -25,7 +25,7 @@ try {
     New-Item -ItemType Directory -Path $distPath -Force | Out-Null
 
     # 资源生成器在当前主机运行，应用固定构建为 Windows amd64。
-    & $projectGo run github.com/tc-hib/go-winres@v0.3.3 make `
+    & $projectGo tool '-modfile=build/tools.mod' go-winres make `
         --in build/windows/winres.json --arch amd64 --out $resourceBase `
         --file-version $Version --product-version $Version
     if ($LASTEXITCODE -ne 0) {
