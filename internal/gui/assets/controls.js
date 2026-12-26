@@ -333,7 +333,12 @@ export function Switch(label, checked, disabled, onChange) {
   button.setAttribute('aria-checked', checked ? 'true' : 'false')
   button.disabled = disabled
   button.appendChild(el('span'))
-  button.addEventListener('click', () => onChange(!checked))
+  button.addEventListener('click', () => {
+    checked = !checked
+    button.classList.toggle('on', checked)
+    button.setAttribute('aria-checked', String(checked))
+    onChange(checked)
+  })
   return button
 }
 
@@ -364,7 +369,7 @@ export function DimensionControl({ id, label, value, fallback, disabled, error, 
   const match = /^([0-9]*(?:\.[0-9]*)?)(%|vw|rem|px)$/.exec(value)
   const fallbackMatch = /^([0-9]+)(%|vw|rem|px)$/.exec(fallback)
   const number = match ? match[1] : ''
-  const unit = match ? match[2] : fallbackMatch[2]
+  let unit = match ? match[2] : fallbackMatch[2]
   const unlimited = allowNone && value === 'none'
   const legacy = !match && !!value && !unlimited
   const numberInput = el('input', 'field-input dimension-number')
@@ -388,7 +393,18 @@ export function DimensionControl({ id, label, value, fallback, disabled, error, 
     ...SIZE_UNITS.map(sizeUnit => ({ value: sizeUnit, label: sizeUnit }))
   ]
   const select = SelectControl({ id: `${id}-unit`, label: `${label}单位`, value: unlimited ? 'none' : legacy ? 'legacy' : unit, disabled, options, onChange: next => {
-    onChange(next === 'none' ? 'none' : `${number || fallbackMatch[1]}${next}`)
+    // 保存完成前仍可继续输入，必须使用当前控件的数值和单位。
+    const none = next === 'none'
+    numberInput.disabled = disabled || none
+    numberInput.placeholder = none ? '不限' : ''
+    if (none) {
+      numberInput.value = ''
+      onChange('none')
+      return
+    }
+    unit = next
+    if (!numberInput.value) numberInput.value = fallbackMatch[1]
+    onChange(`${numberInput.value}${unit}`)
   } })
   wrap.appendChild(select.node)
   numberInput.addEventListener('input', () => onChange(`${numberInput.value}${unit}`))

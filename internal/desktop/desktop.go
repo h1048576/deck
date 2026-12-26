@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -37,7 +38,7 @@ func (w *window) NotifyBatch(requestID int, progress gui.BatchProgress) {
 
 type window struct {
 	*mygo.Window
-	checkingClose bool
+	checkingClose atomic.Bool
 }
 
 func Run(version string) error {
@@ -81,8 +82,7 @@ func Run(version string) error {
 		w.OnReadyToShow(w.activate)
 		w.OnClose(func(e *mygo.CloseEvent) {
 			e.PreventDefault()
-			if !w.checkingClose {
-				w.checkingClose = true
+			if w.checkingClose.CompareAndSwap(false, true) {
 				go w.checkClose(host)
 			}
 		})
@@ -115,19 +115,36 @@ func (w *window) activate() {
 // 系统关闭按钮、Alt+F4 和窗口 API 统一等待前端合并的输入及后端保存。
 // 在主线程之外等待，保证保存请求仍能调用窗口方法。
 func (w *window) checkClose(h *gui.Host) {
-	defer mygo.RunOnMain(func() { w.checkingClose = false })
+	// Destroy 可能立即结束消息循环，清理标记不能再向窗口投递任务。
+	defer w.checkingClose.Store(false)
 	if h.IsBusy() {
 		w.message(mygo.MessageInfo, "应用正在执行操作", "请等待当前操作完成后再关闭窗口。")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	ok, err := w.Page().EvalContext(ctx, "window.deckBeforeClose?.() ?? true")
+	status, err := w.Page().EvalContext(ctx, "window.deckBeforeClose?.() ?? true")
 	if err != nil {
-		w.message(mygo.MessageError, "无法确认保存状态", err.Error())
-		return
+		status = "无法确认保存状态。" + err.Error()
 	}
-	if ok != true {
+	if detail, failed := status.(string); failed {
+		result, err := mygo.Dialog.Message(mygo.MessageOptions{
+			Parent:             w.Window,
+			Type:               mygo.MessageError,
+			Title:              "保存未完成",
+			Message:            "部分修改可能未保存或未生效，仍要退出吗？",
+			Detail:             detail,
+			Buttons:            []string{"返回检查", "仍然退出"},
+			DestructiveButtons: []int{1},
+		})
+		if err != nil {
+			log.Printf("显示保存提示失败: %+v", err)
+			return
+		}
+		if result.Button != 1 {
+			return
+		}
+	} else if status != true {
 		return
 	}
 	if err := h.PrepareClose(); err != nil {

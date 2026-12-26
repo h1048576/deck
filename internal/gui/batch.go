@@ -58,11 +58,6 @@ func (b *BatchRunner) Progress() (BatchProgress, bool) {
 
 // RunAll performs a batch operation following the saved menu order.
 func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgress func(BatchProgress), ids []string) BatchResult {
-	b.mu.Lock()
-	b.revision++
-	b.hasActive = true
-	revision := b.revision
-	b.mu.Unlock()
 	order := settings.NormalizeMenuOrder(prefs.MenuOrder)
 	if ids != nil {
 		filtered := make([]string, 0, len(order))
@@ -83,8 +78,8 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 	var (
 		stateMu     sync.Mutex
 		publishMu   sync.Mutex
+		revision    int
 		resultsByID = map[string]BatchApplicationResult{}
-		activeIDs   = map[string]bool{}
 	)
 	// 调用方持有 stateMu，使完成数、阶段和结果来自同一次快照。
 	orderedResults := func() []BatchApplicationResult {
@@ -100,9 +95,9 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 		publishMu.Lock()
 		defer publishMu.Unlock()
 		stateMu.Lock()
-		current := make([]string, 0, len(activeIDs))
+		current := make([]string, 0, len(stages))
 		for _, id := range order {
-			if activeIDs[id] {
+			if stage := stages[id]; stage != "" && stage != "queued" {
 				current = append(current, id)
 			}
 		}
@@ -122,7 +117,12 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 			Results:        results,
 		}
 		b.mu.Lock()
-		if b.revision != revision || !b.hasActive {
+		// 首份快照和活动标记一起发布，避免轮询读到上一批的结果。
+		if revision == 0 {
+			b.revision++
+			revision = b.revision
+			b.hasActive = true
+		} else if b.revision != revision || !b.hasActive {
 			b.mu.Unlock()
 			return
 		}
@@ -137,13 +137,10 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 
 	// 按菜单顺序分配任务；不同应用并发，同一应用的退出、启动仍顺序执行。
 	scan := newInstallationScan()
-	var processApplication = func(id string) {
-		stateMu.Lock()
-		activeIDs[id] = true
-		stateMu.Unlock()
+	processApplication := func(id string) {
 		stage := func(value string) {
 			stateMu.Lock()
-			if stages[id] != value {
+			if previous, active := stages[id]; active && previous != value {
 				stages[id] = value
 				stateMu.Unlock()
 				publish()
@@ -153,100 +150,74 @@ func (b *BatchRunner) RunAll(action string, prefs settings.Preferences, onProgre
 		}
 		stage("detecting")
 		appSettings := prefs.Applications[id]
-		var (
-			reportMu         sync.Mutex
-			failureDetail    = ""
-			operationRunning = true
-		)
-		report := func(message string, level string) {
-			if level != "error" {
+		var failureDetail string
+		report := func(message, level string) {
+			if level != "error" || revision != b.currentRevision() {
 				return
 			}
-			reportMu.Lock()
-			defer reportMu.Unlock()
-			if operationRunning {
+			stateMu.Lock()
+			result, completed := resultsByID[id]
+			if completed {
+				result.Status, result.Message = "error", message
+				resultsByID[id] = result
+			} else {
 				failureDetail = strings.TrimPrefix(message, "失败：")
-			} else if revision == b.currentRevision() {
-				// 后台连接的错误也更新页面内结果，批量操作不发送弹出通知。
-				stateMu.Lock()
-				if result, ok := resultsByID[id]; ok {
-					result.Status = "error"
-					result.Message = message
-					resultsByID[id] = result
-				}
-				stateMu.Unlock()
+			}
+			stateMu.Unlock()
+			if completed {
 				publish()
 			}
 		}
-		func() {
-			defer func() {
-				reportMu.Lock()
-				operationRunning = false
-				reportMu.Unlock()
-				stateMu.Lock()
-				delete(activeIDs, id)
-				delete(stages, id)
-				stateMu.Unlock()
-				publish()
-			}()
-			// 启动复用短期安装缓存；运行状态仍实时查询，重启和退出仍重新识别安装。
-			app, err := b.rt.detectApplication(id, appSettings.ExecutablePath, action != "start", scan)
-			if err != nil {
-				stateMu.Lock()
-				resultsByID[id] = BatchApplicationResult{ID: id, Status: "error", Message: err.Error()}
-				stateMu.Unlock()
-				return
-			}
-			if app == nil {
-				stateMu.Lock()
-				resultsByID[id] = BatchApplicationResult{ID: id, Status: "skipped", SkipReason: "not-installed", Message: "未安装，已跳过"}
-				stateMu.Unlock()
-				return
-			}
-			if action == "start" {
-				stage("checking")
-				running, runningErr := b.rt.IsApplicationRunning(id, app)
-				if runningErr != nil {
-					stateMu.Lock()
-					resultsByID[id] = BatchApplicationResult{ID: id, Status: "error", Message: runningErr.Error()}
-					stateMu.Unlock()
-					return
-				}
-				if running {
-					stateMu.Lock()
-					resultsByID[id] = BatchApplicationResult{ID: id, Status: "skipped", SkipReason: "already-running", Message: "已运行，已跳过"}
-					stateMu.Unlock()
-					return
-				}
-			}
-			if action == "restart" || action == "exit" {
-				stage("stopping")
-				if err := b.rt.QuitApplication(id, appSettings.ExecutablePath, app); err != nil {
-					stateMu.Lock()
-					resultsByID[id] = BatchApplicationResult{ID: id, Status: "error", Message: err.Error()}
-					stateMu.Unlock()
-					return
-				}
-			}
-			if action != "exit" {
-				stage("starting")
-				if err := b.rt.RunApplication(id, "apply", appSettings, report, prefs.StartupMode, stage); err != nil {
-					reportMu.Lock()
-					detail := failureDetail
-					reportMu.Unlock()
-					if detail == "" {
-						detail = err.Error()
-					}
-					stateMu.Lock()
-					resultsByID[id] = BatchApplicationResult{ID: id, Status: "error", Message: detail}
-					stateMu.Unlock()
-					return
-				}
-			}
+		// 阶段和结果一次切换，其他并发任务不能把同一应用同时算作执行中和已完成。
+		result := BatchApplicationResult{ID: id, Status: "error"}
+		defer func() {
 			stateMu.Lock()
-			resultsByID[id] = BatchApplicationResult{ID: id, Status: "success", Message: completedText}
+			delete(stages, id)
+			resultsByID[id] = result
 			stateMu.Unlock()
+			publish()
 		}()
+		app, err := b.rt.detectApplication(id, appSettings.ExecutablePath, action != "start", scan)
+		if err != nil {
+			result.Message = err.Error()
+			return
+		}
+		if app == nil {
+			result.Status, result.SkipReason, result.Message = "skipped", "not-installed", "未安装，已跳过"
+			return
+		}
+		if action == "start" {
+			stage("checking")
+			running, err := b.rt.IsApplicationRunning(id, app)
+			if err != nil {
+				result.Message = err.Error()
+				return
+			}
+			if running {
+				result.Status, result.SkipReason, result.Message = "skipped", "already-running", "已运行，已跳过"
+				return
+			}
+		}
+		if action == "restart" || action == "exit" {
+			stage("stopping")
+			if err := b.rt.QuitApplication(id, appSettings.ExecutablePath, app); err != nil {
+				result.Message = err.Error()
+				return
+			}
+		}
+		if action != "exit" {
+			stage("starting")
+			if err := b.rt.RunApplication(id, "apply", appSettings, report, prefs.StartupMode, stage); err != nil {
+				stateMu.Lock()
+				result.Message = failureDetail
+				stateMu.Unlock()
+				if result.Message == "" {
+					result.Message = err.Error()
+				}
+				return
+			}
+		}
+		result.Status, result.Message = "success", completedText
 	}
 	queue := make(chan string, len(order))
 	for _, id := range order {

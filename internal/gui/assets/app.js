@@ -331,7 +331,7 @@ function renderShell() {
 }
 
 // ---- 页面渲染 ----
-const pages = { settings: el('div', 'settings-page app-settings-page') }
+let refreshApplicationStatus
 
 // 异步回调（保存、批量进度）合并到下一帧重绘，避免同一帧内多次整页重建。
 let pageFrame = 0
@@ -358,6 +358,7 @@ function capturePageFocus() {
 
 function renderPage() {
   if (pageFrame) { cancelAnimationFrame(pageFrame); pageFrame = 0 }
+  refreshApplicationStatus = null
   const container = shell.pageContainer
   if (!state.ready) {
     container.textContent = ''
@@ -385,30 +386,6 @@ function renderPage() {
   else titleGroup.appendChild(appIconNode(state.active, 26))
   titleGroup.appendChild(el('h1', '', pageTitle()))
   header.appendChild(titleGroup)
-  if (state.active === 'usage') {
-    header.appendChild(usagePage.actions)
-  } else if (!['settings', 'start', 'harness'].includes(state.active)) {
-    const actions = el('div', 'page-header-actions')
-    const id = state.active
-    const errors = settingsErrors(state.applications[id])
-    const detection = state.detectionCache.get(detectionKey(id))
-    const missing = detection?.checked && !detection.installation
-    const invalid = Object.keys(errors).length > 0
-    const disabled = !state.desktop || !!state.busy || !state.ready || !!state.bootError
-    const running = state.busy?.id === id
-    const start = el('button', 'button primary start-button')
-    start.innerHTML = `${running && running.action === 'apply' ? icon('refreshCw', 15, 2, 'spin') : icon('play', 15, 2, 'fill-current')}<span>${running && running.action === 'apply' ? '启动中…' : '启动'}</span>`
-    start.disabled = disabled || invalid || missing
-    start.addEventListener('click', () => { void run(id, 'apply') })
-    const quit = el('button', 'button secondary start-button')
-    quit.innerHTML = `${running && running.action === 'exit' ? icon('refreshCw', 15, 2, 'spin') : icon('logOut', 15)}<span>${running && running.action === 'exit' ? '退出中…' : '退出'}</span>`
-    quit.title = `完整退出 ${pageTitle()}`
-    quit.disabled = disabled || !!errors.executablePath || missing
-    quit.addEventListener('click', () => { void run(id, 'exit') })
-    actions.appendChild(start)
-    actions.appendChild(quit)
-    header.appendChild(actions)
-  }
   container.appendChild(header)
 
   if (state.active === 'start') container.appendChild(renderStartPage())
@@ -417,10 +394,11 @@ function renderPage() {
     // 离开页面时资源仍可更新，重新挂载时只补绘有变化的区块。
     harnessPage.render()
   } else if (state.active === 'usage') {
+    header.appendChild(usagePage.actions)
     container.appendChild(usagePage.node)
     usagePage.refreshStale()
   } else if (state.active === 'settings') container.appendChild(renderSettingsPage())
-  else container.appendChild(renderApplicationPage(state.active))
+  else container.appendChild(renderApplicationPage(state.active, header))
 
   restoreFocus()
   if (state.restoreConfirmation) renderRestoreConfirmation()
@@ -568,37 +546,8 @@ function requestDetection(id, force = true) {
   return request
 }
 
-// 检测结果只影响连接区和三个操作按钮，输入框和展开状态无需重建。
 function refreshDetection(id, key) {
-  if (state.active !== id || detectionKey(id) !== key) return
-  const page = shell.pageContainer
-  const value = page.querySelector('.installation-value')
-  if (!value) return
-  const detection = state.detectionCache.get(key)
-  const { installation, checking, error } = detection
-  const disabled = !state.desktop || !!state.busy || !state.ready || !!state.bootError
-  const errors = settingsErrors(state.applications[id])
-  const missing = detection.checked && !installation
-  const invalid = Object.keys(errors).length > 0
-  value.classList.toggle('connected', !!installation)
-  value.firstElementChild.textContent = installationText(id, detection)
-  const refresh = value.querySelector('button')
-  refresh.disabled = disabled || checking
-  refresh.querySelector('svg').classList.toggle('spin', checking)
-  const path = page.querySelector('#executablePath')
-  if (path) path.title = installation?.path ?? ''
-  const section = value.closest('section')
-  section.querySelector('.detection-error')?.remove()
-  if (error) {
-    const message = el('p', 'field-error detection-error', error)
-    message.setAttribute('role', 'alert')
-    section.appendChild(message)
-  }
-  const [start, quit] = page.querySelectorAll('.page-header-actions .start-button')
-  start.disabled = disabled || invalid || missing
-  quit.disabled = disabled || !!errors.executablePath || missing
-  const reset = page.querySelector('.reset-normal')
-  if (reset) reset.disabled = disabled || invalid || missing
+  if (state.active === id && detectionKey(id) === key) refreshApplicationStatus?.()
 }
 
 function installationText(id, detection) {
@@ -608,7 +557,7 @@ function installationText(id, detection) {
     : detection?.checking ? '检测中…' : state.desktop ? `未找到 ${id === 'droid' ? 'Droid / Factory' : pageTitle()}` : '桌面连接未启用'
 }
 
-function renderApplicationPage(id) {
+function renderApplicationPage(id, header) {
   const page = el('div', `settings-page application-settings-${id}`)
   const capability = APPLICATIONS[id]
   const settings = state.applications[id]
@@ -616,17 +565,27 @@ function renderApplicationPage(id) {
   const errors = settingsErrors(settings)
   const disabled = !!state.busy || !state.ready || !!state.bootError
   const detection = state.detectionCache.get(detectionKey(id))
-  const installation = detection?.installation ?? null
-  const detecting = detection?.checking ?? false
-  const detectionError = detection?.error ?? ''
-  const missing = detection?.checked && !installation
+  const running = state.busy?.id === id ? state.busy.action : null
+  const headerActions = el('div', 'page-header-actions')
+  const start = el('button', 'button primary start-button')
+  start.innerHTML = running === 'apply' ? `${icon('refreshCw', 15, 2, 'spin')}<span>启动中…</span>` : `${icon('play', 15, 2, 'fill-current')}<span>启动</span>`
+  start.addEventListener('click', () => { void run(id, 'apply') })
+  const quit = el('button', 'button secondary start-button')
+  quit.innerHTML = running === 'exit' ? `${icon('refreshCw', 15, 2, 'spin')}<span>退出中…</span>` : `${icon('logOut', 15)}<span>退出</span>`
+  quit.title = `完整退出 ${pageTitle()}`
+  quit.addEventListener('click', () => { void run(id, 'exit') })
+  headerActions.append(start, quit)
+  header.appendChild(headerActions)
 
   const inputProps = key => ({ disabled, invalid: !!errors[key], describedBy: errors[key] ? `${key}-error` : undefined })
 
   const update = (key, value) => {
     const candidate = { ...state.applications[id], [key]: value }
     state.applications[id] = candidate
-    if (Object.keys(settingsErrors(candidate)).length === 0) {
+    const nextErrors = settingsErrors(candidate)
+    if (key === 'executablePath') refreshApplicationStatus()
+    else updateActions(nextErrors)
+    if (Object.keys(nextErrors).length === 0) {
       // 这些输入框已经显示最新值。仅在需要更新校验或保存错误时替换页面。
       const inline = ['fontFamily', 'fontSize', 'fontWeight', 'boldFontWeight', 'backgroundColor',
         'foregroundColor', 'chatHeight', 'port'].includes(key)
@@ -800,19 +759,19 @@ function renderApplicationPage(id) {
   appSection.setAttribute('aria-label', `${pageTitle()} 应用连接`)
   appSection.appendChild(el('h2', '', '应用'))
   const appList = el('div', 'settings-list')
-  const installValue = el('div', `installation-value ${installation ? 'connected' : ''}`)
-  installValue.appendChild(el('span', '', installationText(id, detection)))
+  const installValue = el('div', 'installation-value')
+  const status = el('span')
+  installValue.appendChild(status)
   const redetect = el('button', 'icon-button')
   redetect.title = '重新检测'
   redetect.setAttribute('aria-label', '重新检测')
-  redetect.disabled = !state.desktop || detecting || !!state.busy
-  redetect.innerHTML = icon('refreshCw', 16, 2, detecting ? 'spin' : '')
+  redetect.innerHTML = icon('refreshCw', 16, 2)
   redetect.addEventListener('click', () => { void requestDetection(id, true) })
   installValue.appendChild(redetect)
   const choose = el('button', 'icon-button')
   choose.title = '选择应用'
   choose.setAttribute('aria-label', '选择应用')
-  choose.disabled = !state.desktop || !!state.busy
+  choose.disabled = !state.desktop || disabled
   choose.innerHTML = icon('folderOpen', 17)
   choose.addEventListener('click', () => { void chooseExecutable(id) })
   installValue.appendChild(choose)
@@ -832,15 +791,15 @@ function renderApplicationPage(id) {
   disclosureRow.appendChild(disclosureButton)
   appList.appendChild(disclosureRow)
 
+  let pathInput
   if (state.advanced) {
     const advancedWrap = el('div')
     advancedWrap.id = 'advanced-content'
-    const pathInput = el('input', 'field-input path-input')
+    pathInput = el('input', 'field-input path-input')
     pathInput.id = 'executablePath'
     pathInput.placeholder = '自动检测'
     pathInput.value = settings.executablePath
     pathInput.disabled = disabled
-    pathInput.title = installation?.path ?? ''
     if (errors.executablePath) pathInput.setAttribute('aria-invalid', 'true')
     if (errors.executablePath) pathInput.setAttribute('aria-describedby', 'executablePath-error')
     let debounce = null
@@ -870,11 +829,8 @@ function renderApplicationPage(id) {
     appList.appendChild(advancedWrap)
   }
   appSection.appendChild(appList)
-  if (detectionError) {
-    const error = el('p', 'field-error detection-error', detectionError)
-    error.setAttribute('role', 'alert')
-    appSection.appendChild(error)
-  }
+  const detectionError = el('p', 'field-error detection-error')
+  detectionError.setAttribute('role', 'alert')
   page.appendChild(appSection)
 
   // ---- 操作 ----
@@ -885,15 +841,38 @@ function renderApplicationPage(id) {
   resetPresets.addEventListener('click', () => askRestore('presets'))
   actions.appendChild(resetPresets)
   // 字体脚本只在当前页面生效，重启即恢复默认界面，不需要单独入口。
+  let resetNormal
   if (!capability.fontScript) {
-    const resetNormal = el('button', 'text-button reset-normal')
-    const resetting = state.busy?.id === id && state.busy.action === 'normal'
+    resetNormal = el('button', 'text-button reset-normal')
+    const resetting = running === 'normal'
     resetNormal.innerHTML = resetting ? `${icon('refreshCw', 15, 2, 'spin')}<span>恢复中…</span>` : `${icon('rotateCcw', 15)}<span>恢复默认界面</span>`
-    resetNormal.disabled = !state.desktop || disabled || Object.keys(errors).length > 0 || missing
     resetNormal.addEventListener('click', () => askRestore('normal'))
     actions.appendChild(resetNormal)
   }
   page.appendChild(actions)
+
+  // 输入和异步检测共用校验结果，避免检测期间的临时无效值锁住按钮。
+  function updateActions(currentErrors) {
+    const current = state.detectionCache.get(detectionKey(id))
+    const unavailable = !state.desktop || disabled || (current?.checked && !current.installation)
+    start.disabled = unavailable || Object.keys(currentErrors).length > 0
+    quit.disabled = unavailable || !!currentErrors.executablePath
+    if (resetNormal) resetNormal.disabled = start.disabled
+  }
+  refreshApplicationStatus = () => {
+    const current = state.detectionCache.get(detectionKey(id))
+    status.textContent = installationText(id, current)
+    installValue.classList.toggle('connected', !!current?.installation)
+    redetect.disabled = !state.desktop || disabled || !!current?.checking
+    redetect.querySelector('svg').classList.toggle('spin', !!current?.checking)
+    if (pathInput) pathInput.title = current?.installation?.path ?? ''
+    if (current?.error) {
+      detectionError.textContent = current.error
+      appSection.appendChild(detectionError)
+    } else detectionError.remove()
+    updateActions(settingsErrors(state.applications[id]))
+  }
+  refreshApplicationStatus()
 
   // 页面展示缓存，过期数据在进入页面时后台校验。
   if (state.desktop && !detection?.checking && !detectionFresh(detection) && !errors.executablePath) {
@@ -907,8 +886,7 @@ function renderApplicationPage(id) {
 
 // ---- 设置页 ----
 function renderSettingsPage() {
-  const page = pages.settings
-  page.textContent = ''
+  const page = el('div', 'settings-page app-settings-page')
   const disabled = !!state.busy || !state.ready || !!state.bootError
   const appearance = state.appearance
   const appErrors = appearanceErrors(appearance)
@@ -1077,12 +1055,14 @@ const terminalFields = {
   windowSize: { domain: 'terminalWindowSize', path: 'terminal-window-size', validate: terminalWindowSizeError },
 }
 const terminalEdits = new Map()
+const terminalFailures = new Map()
 
 function updateTerminal(key, value) {
   const { domain, path, validate } = terminalFields[key]
   state.terminal = { ...state.terminal, [key]: value }
   clearTimeout(terminalEdits.get(key)?.timer)
   terminalEdits.delete(key)
+  terminalFailures.delete(key)
   if (validate(value)) return
   const save = () => {
     clearTimeout(timer)
@@ -1090,9 +1070,10 @@ function updateTerminal(key, value) {
     persist(domain, async () => {
       const revision = saveRevisions[domain]
       const result = await api(path, { [key]: value })
-      if (revision !== saveRevisions[domain]) return
+      if (revision !== saveRevisions[domain] || state.terminal[key] !== value) return
       state.terminalConfigs = result.configs
       state.terminalConfigsError = ''
+      if (!result.success) terminalFailures.set(key, result.message)
       state.notice = { text: result.message, error: !result.success }
       renderToast()
     })
@@ -1130,28 +1111,22 @@ function saveInput(domain, task) {
 
 const saveRevisions = {}
 const pendingRedraw = new Set()
-const saveErrorsRef = { current: {} }
 
 function persist(domain, task, redraw = true) {
   saveRevisions[domain] = (saveRevisions[domain] ?? 0) + 1
   const revision = saveRevisions[domain]
   // 同一应用较晚的输入保存不能吞掉之前开关、单位等控件要求的重绘。
   if (redraw) pendingRedraw.add(domain)
-  const saving = domain === 'appearance' || Object.hasOwn(APPLICATIONS, domain) ? saveInput(domain, task) : task()
-  const promise = saving.then(() => {
+  const promise = saveInput(domain, task).then(() => {
     if (revision !== saveRevisions[domain]) return
-    if (!pendingRedraw.delete(domain) && !state.configWarning && !saveErrorsRef.current[domain]) return
-    const next = { ...saveErrorsRef.current }
-    delete next[domain]
-    saveErrorsRef.current = next
-    state.saveErrors = next
+    if (!pendingRedraw.delete(domain) && !state.configWarning && !state.saveErrors[domain]) return
+    delete state.saveErrors[domain]
     state.configWarning = ''
     schedulePage()
   }).catch(error => {
     if (revision !== saveRevisions[domain]) return
     pendingRedraw.delete(domain)
-    saveErrorsRef.current = { ...saveErrorsRef.current, [domain]: messageOf(error) }
-    state.saveErrors = saveErrorsRef.current
+    state.saveErrors[domain] = messageOf(error)
     schedulePage()
   }).finally(() => { pending.delete(promise) })
   pending.add(promise)
@@ -1301,10 +1276,14 @@ async function beforeClose() {
     for (const edit of terminalEdits.values()) edit.save()
     await Promise.all([...pending])
   }
-  if (!Object.keys(saveErrorsRef.current).length) return true
-  state.notice = { text: '自动保存失败，请修正设置后再关闭窗口。', error: true }
-  renderToast()
-  return false
+  // 启动或配置操作可能还在等待上面的保存，尚未进入后端操作锁。
+  if (state.busy) {
+    state.notice = { text: '请等待当前操作完成后再关闭窗口。', error: true }
+    renderToast()
+    return false
+  }
+  const failures = new Set([...Object.values(state.saveErrors), ...terminalFailures.values()])
+  return failures.size ? [...failures].join('\n') : true
 }
 
 async function chooseExecutable(id) {
@@ -1354,7 +1333,7 @@ async function run(id, action) {
   const errors = settingsErrors(state.applications[id])
   const detection = state.detectionCache.get(detectionKey(id))
   const missing = detection?.checked && !detection.installation
-  if (!state.desktop || !!state.busy || !state.ready || !!state.bootError) return
+  if (!state.desktop || !!state.busy || !state.ready || !!state.bootError || missing) return
   if (action === 'exit' ? !!errors.executablePath : Object.keys(errors).length) return
   state.busy = { id, action }
   state.notice = null
@@ -1366,12 +1345,7 @@ async function run(id, action) {
       ? await api('quit', { featureId: id, path: value.executablePath })
       : await api('run', { featureId: id, action, settings: value })
     state.notice = { text: result.message, error: !result.success }
-    if (result.success && action !== 'exit') {
-      const next = { ...saveErrorsRef.current }
-      delete next[id]
-      saveErrorsRef.current = next
-      state.saveErrors = next
-    }
+    if (result.success && action !== 'exit') delete state.saveErrors[id]
     if (action !== 'exit') void requestDetection(id, !result.success)
   } catch (error) {
     state.notice = { text: messageOf(error), error: true }
@@ -1394,7 +1368,7 @@ async function runAll(action, ids) {
   renderShell(); renderToast()
   try {
     await Promise.all([...pending])
-    if (action !== 'exit' && Object.keys(saveErrorsRef.current).length) throw new Error('自动保存失败，请修正设置后再执行全局操作。')
+    if (action !== 'exit' && Object.keys(state.saveErrors).length) throw new Error('自动保存失败，请修正设置后再执行全局操作。')
     const result = await api('run-all', { requestId, action, ids: ids ? order : undefined })
     state.batchProgress = { action, applicationIds: order, stages: {}, currentIds: [], completed: result.results.length, total: order.length, results: result.results }
   } catch (error) {
@@ -1510,15 +1484,17 @@ function confirmRestore() {
   if (request.target !== state.active) return
   if (request.action === 'normal') { void run(request.target, 'normal'); return }
   if (request.target === 'settings') {
-    state.appearance = { ...DEFAULT_APPEARANCE }
+    const appearance = { ...DEFAULT_APPEARANCE }
+    state.appearance = appearance
     applyAppearance()
-    persist('appearance', () => api('appearance', state.appearance))
+    persist('appearance', () => api('appearance', appearance))
     changeTheme('system')
     state.startupMode = 'default'
     persist('startupMode', () => api('startup-mode', { mode: 'default' }))
-    state.harnessSettings = { ...DEFAULT_HARNESS_SETTINGS }
-    harnessPage?.setCollapsed(state.harnessSettings)
-    persist('harness', () => api('harness-settings', state.harnessSettings))
+    const harness = { ...DEFAULT_HARNESS_SETTINGS }
+    state.harnessSettings = harness
+    harnessPage?.setCollapsed(harness)
+    persist('harness', () => api('harness-settings', harness))
     if (state.startupAvailable && state.openAtLogin) changeOpenAtLogin(false)
     renderPage()
   } else {
@@ -1590,7 +1566,7 @@ window.addEventListener('keydown', event => {
   if (shell.appShell.inert) return
   if (event.key === 'Escape' && menuDrag.drag) { event.preventDefault(); endMenuDrag(); return }
   if (!(event.ctrlKey || event.metaKey)) return
-  if (/^[1-7]$/.test(event.key)) {
+  if (/^[1-9]$/.test(event.key) && state.menuOrder[Number(event.key) - 1]) {
     event.preventDefault()
     setActive(state.menuOrder[Number(event.key) - 1])
   }
