@@ -5,6 +5,9 @@ package desktop
 import (
 	_ "embed"
 	"log"
+	"os"
+	"runtime"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -50,7 +53,8 @@ func Run(version string) error {
 	if err != nil {
 		return err
 	}
-	defer host.Close()
+	closeHost := sync.OnceFunc(host.Close)
+	defer closeHost()
 	// 复用预览模式的路由，桌面模式只在 WebView 内处理请求。
 	if err := mygo.Protocol.Handle("mygo", host.Handler()); err != nil {
 		return err
@@ -84,7 +88,20 @@ func Run(version string) error {
 		})
 		app.OnSecondInstance(func([]string, string) { w.activate() })
 	})
-	return app.Run()
+	// Windows 上 MyGo 可能在 OnQuit 之后销毁隐藏窗口时阻塞。
+	// 先保存设置并释放连接，再限制原生窗口清理的等待时间。
+	var exitTimer *time.Timer
+	if runtime.GOOS == "windows" {
+		app.OnQuit(func() {
+			closeHost()
+			exitTimer = time.AfterFunc(2*time.Second, func() { os.Exit(0) })
+		})
+	}
+	err = app.Run()
+	if exitTimer != nil {
+		exitTimer.Stop()
+	}
+	return err
 }
 
 func (w *window) activate() {

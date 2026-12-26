@@ -64,7 +64,7 @@ parse_options() {
     fi
 }
 
-# 只关闭将被覆盖的程序，尊重窗口的忙碌检查和自动保存。
+# 先走窗口的忙碌检查和自动保存，只清理已失去窗口和子进程的桌面实例。
 close_target() {
     local target
     case "$(uname -s)" in
@@ -78,7 +78,27 @@ close_target() {
         $ErrorActionPreference = "Stop"
         foreach ($app in (Get-Process -Name deck -ErrorAction SilentlyContinue)) {
             if ($app.Path -ne $env:DECK_BUILD_TARGET -or $app.HasExited) { continue }
-            if (!$app.CloseMainWindow() -or !$app.WaitForExit(10000)) { exit 1 }
+            if ($app.SessionId -ne [System.Diagnostics.Process]::GetCurrentProcess().SessionId) {
+                Write-Host "其他会话正在使用 deck.exe (PID $($app.Id))"
+                exit 1
+            }
+
+            # 前端保存检查最多等待 15 秒，再留出退出时间。
+            $timeout = if ($app.CloseMainWindow()) { 20000 } else { 5000 }
+            if ($app.WaitForExit($timeout)) { continue }
+            $app.Refresh()
+            if ($app.HasExited) { continue }
+
+            # serve/web 也可能没有窗口，只有桌面程序会加载 WebView2。
+            if ($app.MainWindowHandle -ne 0 -or
+                $app.Modules.ModuleName -notcontains "EmbeddedBrowserWebView.dll" -or
+                (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($app.Id)")) {
+                Write-Host "deck.exe 仍在运行 (PID $($app.Id))，未强制结束"
+                exit 1
+            }
+            Write-Host "==> 清理残留的桌面进程 deck.exe (PID $($app.Id))"
+            $app.Kill()
+            if (!$app.WaitForExit(5000)) { throw "进程退出超时 (PID $($app.Id))" }
         }
         exit 0
     ' || fail "请先关闭 $EXE_PATH，再重新构建"
